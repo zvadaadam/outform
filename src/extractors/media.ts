@@ -3,7 +3,7 @@ import { basename, extname, join, resolve } from "node:path";
 import { hasCommand } from "../utils/deps";
 import { providedFfmpeg } from "../utils/process";
 import { mediaPlatform, type MediaPlatform } from "../utils/url";
-import { logProgress, silentLogger, type ExtractLogger } from "../utils/log";
+import { logProgress, progressReporter, silentLogger, type ExtractLogger } from "../utils/log";
 import { OutformError, mediaError, missingDependencyIssue, invalidOptionsIssue } from "../errors";
 import type { MediaResult, ResolvedMedia, MediaSaveOptions } from "./media/metadata";
 import { loadYtDlpInfo, resolveYtDlpInfo, downloadYtDlpMedia } from "./media/yt-dlp";
@@ -238,14 +238,13 @@ async function saveMedia(
     try {
       options.signal.throwIfAborted();
       checkDuration(asset.duration, options, url);
-      logProgress(
-        `${result.platform === "local" ? "Converting" : "Downloading"} ${asset.kind} ${asset.index}/${lastIndex}...`,
-        logger,
-      );
+      const step = `${result.platform === "local" ? "Converting" : "Downloading"} ${asset.kind} ${asset.index}/${lastIndex}...`;
+      logProgress(step, logger);
+      const progress = progressReporter(step, logger);
       const transfer = transfers.get(asset.index);
       if (!transfer) throw new Error("No download instructions were returned for this item.");
       let file: string;
-      if (transfer.type === "yt-dlp") file = await downloadYtDlpMedia(transfer.info, stage, url, options);
+      if (transfer.type === "yt-dlp") file = await downloadYtDlpMedia(transfer.info, stage, url, options, progress);
       else if (transfer.type === "file") file = transfer.path;
       else {
         if (asset.kind === "video") throw new Error("Direct video downloads are not supported by this provider.");
@@ -253,7 +252,7 @@ async function saveMedia(
         let failure: unknown = new Error("No media URL was returned.");
         for (const candidate of transfer.candidates) {
           try {
-            saved = await downloadHttpMedia(candidate.url, asset.kind, stage, url, options);
+            saved = await downloadHttpMedia(candidate.url, asset.kind, stage, url, options, progress);
             asset.url = candidate.url;
             asset.width = candidate.width ?? null;
             asset.height = candidate.height ?? null;

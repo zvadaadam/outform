@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createManagedTools } from "../fixtures/tools";
 
@@ -22,6 +24,13 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+if [ -n "$downloading" ] && [ -n "$OUTFORM_TEST_PROGRESS" ]; then
+  printf '%s\\n' '[info] video: Downloading 1 format(s): 0' '[outform-progress] downloading 100 1000 NA NA NA 0'
+  sleep 1.2
+  printf '%s\\n' '[outform-progress] downloading 500 1000 NA NA NA 0'
+  sleep 1.2
+  printf '%s\\n' '[outform-progress] downloading 800 1000 NA NA NA 0'
+fi
 if [ -n "$downloading" ]; then
   printf 'incomplete video' > "$(/usr/bin/dirname "$output")/media.mp4"
   printf '%s\\n' 'ERROR: fragment 3 not found, unable to continue' >&2
@@ -411,6 +420,57 @@ describe("social CLI and API downloads", () => {
       expect(result.data.code).toBe("INVALID_OPTIONS");
     }
     expect(await readdir(f.tools.root)).not.toContain("calls");
+  });
+});
+
+describe("download progress", () => {
+  test("turns yt-dlp progress into stderr percent lines while stdout stays JSON", async () => {
+    const f = await fixture(
+      [
+        {
+          id: "video",
+          formats: [{ url: "https://cdn.example/video.m3u8", protocol: "m3u8_native", vcodec: "h264", acodec: "aac" }],
+        },
+      ],
+      true,
+    );
+    const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"], {
+      OUTFORM_TEST_PROGRESS: "1",
+    });
+    expect(result.data.type).toBe("media");
+    const lines = result.stderr.split("\n").filter((line) => line.startsWith("  → Downloading video 1/1..."));
+    expect(lines).toEqual([
+      "  → Downloading video 1/1...",
+      "  → Downloading video 1/1... 50%",
+      "  → Downloading video 1/1... 80%",
+    ]);
+    expect(result.stdout).not.toContain("outform-progress");
+    expect(await readFile(f.calls, "utf8")).toContain(
+      "--newline --progress-template download:[outform-progress] %(progress.status)s",
+    );
+  });
+
+  test("reports direct HTTP downloads whose length is known", async () => {
+    // Bun.serve sends streamed bodies chunked; node:http keeps Content-Length while writing slowly.
+    const server = createServer(async (_request, response) => {
+      response.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length });
+      for (let offset = 0; offset < png.length; offset += 20) {
+        response.write(png.subarray(offset, offset + 20));
+        await Bun.sleep(450);
+      }
+      response.end();
+    });
+    await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const f = await fixture([photo("one", `http://127.0.0.1:${port}/photo.png`)]);
+      const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"]);
+      expect(result.exit).toBe(0);
+      expect(result.stderr).toMatch(/\n {2}→ Downloading image 1\/1\.\.\. (?:[1-9]\d?|100)%\n/);
+      expect(await readFile(result.data.media[0].file)).toEqual(png);
+    } finally {
+      server.close();
+    }
   });
 });
 

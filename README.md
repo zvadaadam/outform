@@ -172,6 +172,20 @@ const converted = await convertAudio("./saved/video.mp4", {
 
 A hosted service can run `convertAudio` in its processing container against its own retained file. Local Outform commands do not send files to that service; storage and job reuse belong to the service calling the API.
 
+## Download progress
+
+`outform download` writes its steps to stderr, one per line; stdout carries only the report. While an item transfers, percent lines follow its step line, at most about once a second:
+
+```text
+  → Reading public youtube media...
+  → Downloading video 1/1...
+  → Downloading video 1/1... 37%
+  → Downloading video 1/1... 81%
+  → Repackaging video as MP4...
+```
+
+A program can match `^  → Downloading (video|audio|image) (\d+)/(\d+)\.\.\.(?: (\d+)%)?$` (two spaces and U+2192 before the step): the item number, the item count, and an optional whole percent from 1 to 100 that never decreases for an item. The percent covers the whole item, including a separate audio track, which is weighted by size when the site reports sizes. It comes from yt-dlp's own progress or, for direct downloads, from the response length. A fast transfer, or one whose length is unknown, may print no percent. Later steps such as repackaging, converting or preparing MP3 have no percent. The JS API passes the same messages, without the arrow, to `logger.progress`.
+
 ## Optional chapters
 
 ```bash

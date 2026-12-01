@@ -65,3 +65,24 @@ export function logError(message: string, logger?: ExtractLogger): void {
 export function logSuccess(message: string, logger?: ExtractLogger): void {
   emit(logger, "success", (value) => stderrLogger.success?.(value), message);
 }
+
+/**
+ * Report a step's completion as "<step> 37%" progress lines, like `outform install`.
+ * Lines come at most once a second and the percent never decreases.
+ */
+export function progressReporter(
+  step: string,
+  logger?: ExtractLogger,
+  now: () => number = Date.now,
+): (fraction: number) => void {
+  let last = now();
+  let shown = 0;
+  return (fraction) => {
+    const percent = Math.floor(Math.min(1, Math.max(0, fraction)) * 100);
+    const time = now();
+    if (percent <= shown || time - last < 1000) return;
+    shown = percent;
+    last = time;
+    logProgress(`${step} ${percent}%`, logger);
+  };
+}

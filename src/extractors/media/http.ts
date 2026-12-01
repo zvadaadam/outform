@@ -42,7 +42,8 @@ export async function downloadHttpMedia(
   kind: "image" | "audio",
   directory: string,
   referer: string,
-  options: MediaSaveOptions = {},
+  options: MediaSaveOptions,
+  progress: (fraction: number) => void,
 ): Promise<string> {
   const response = await publicFetch(url, {
     headers: { "User-Agent": "Mozilla/5.0", Referer: referer },
@@ -80,10 +81,12 @@ export async function downloadHttpMedia(
   }
   const file = join(directory, `media.${extension}`);
   let received = 0;
+  const length = Number(response.headers.get("content-length"));
   const maxBytes = Math.min(kind === "image" ? 50 * 1024 * 1024 : Infinity, options.maxBytes ?? Infinity);
   const limit = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       received += chunk.length;
+      if (length > 0) progress(received / length);
       callback(
         received > maxBytes ? mediaError(`Media exceeds the ${maxBytes}-byte limit.`, referer, "LIMIT_EXCEEDED") : null,
         chunk,
@@ -97,7 +100,6 @@ export async function downloadHttpMedia(
     { signal: options.signal },
   );
   if (!received) throw new Error("The media response was empty.");
-  const length = Number(response.headers.get("content-length"));
   if (length && length !== received) throw new Error("The media download was incomplete.");
   return file;
 }

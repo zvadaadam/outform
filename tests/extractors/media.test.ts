@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseMediaInfo } from "../../src/extractors/media/yt-dlp";
+import { parseMediaInfo, ytDlpProgress } from "../../src/extractors/media/yt-dlp";
 import { parseTikTokSlides } from "../../src/extractors/media/tiktok";
 import { parsePinterestGallery } from "../../src/extractors/media/pinterest";
 import { formatMediaMarkdown, formatMediaText } from "../../src/output/formatter";
@@ -14,6 +14,43 @@ const video = {
   formats: [{ url: "https://cdn.example/video.mp4", vcodec: "h264", acodec: "aac" }],
   duration: 24,
 };
+
+describe("yt-dlp download progress", () => {
+  test("combines separate video and audio parts by size into one rising fraction", () => {
+    const seen: number[] = [];
+    const consume = ytDlpProgress(
+      [
+        { format_id: "299", filesize: 900 },
+        { format_id: "140", filesize_approx: 100 },
+      ],
+      (fraction) => seen.push(fraction),
+    );
+    expect(consume("[info] aqz-KE-bpKQ: Downloading 1 format(s): 299+140")).toBe(false);
+    expect(consume("[download] Destination: media.f299.mp4")).toBe(false);
+    expect(consume("[outform-progress] downloading 450 900 NA NA NA 299")).toBe(true);
+    expect(consume("[outform-progress] finished 900 900 NA NA NA 299")).toBe(true);
+    expect(consume("[outform-progress] downloading 50 NA 100.0 NA NA 140")).toBe(true);
+    expect(consume("[outform-progress] finished 100 100 NA NA NA 140")).toBe(true);
+    expect(seen).toEqual([0.45, 0.9, 0.95, 1]);
+  });
+
+  test("uses fragment counts and equal weights when sizes are unknown", () => {
+    const seen: number[] = [];
+    const consume = ytDlpProgress([], (fraction) => seen.push(fraction));
+    consume("[info] post: Downloading 1 format(s): hls-720+hls-audio");
+    consume("[outform-progress] downloading 1000 NA NA 3 4 hls-720");
+    consume("[outform-progress] downloading NA NA NA NA NA hls-audio");
+    consume("[outform-progress] downloading 10 20 NA NA NA hls-audio");
+    expect(seen).toEqual([0.375, 0.625]);
+  });
+
+  test("reports a single combined download directly", () => {
+    const seen: number[] = [];
+    const consume = ytDlpProgress([], (fraction) => seen.push(fraction));
+    consume("[outform-progress] downloading 30 120 NA NA NA 299+140");
+    expect(seen).toEqual([0.25]);
+  });
+});
 
 describe("social media metadata", () => {
   test("preserves mixed carousel order, caption, author and missing-item positions", () => {
