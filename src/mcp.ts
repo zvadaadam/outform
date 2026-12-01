@@ -152,7 +152,7 @@ function downloadLogger(context: ServerContext): ExtractLogger {
   };
 }
 
-export function createOutformMcpServer(skills?: SkillCatalog): McpServer {
+export function createOutformMcpServer(skills: SkillCatalog): McpServer {
   const server = new McpServer({ name: "outform", version: packageJson.version }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
@@ -284,7 +284,7 @@ export function createOutformMcpServer(skills?: SkillCatalog): McpServer {
     },
   );
 
-  skills?.attach(server);
+  skills.attach(server);
   return server;
 }
 
@@ -303,12 +303,7 @@ export async function serveMcp(args: string[] = []): Promise<void> {
   } catch (error) {
     process.stderr.write(`outform mcp: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  const skills = await loadSkills().catch((error: unknown) => {
-    process.stderr.write(
-      `outform mcp: the outform skills are not served: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
-    return undefined;
-  });
+  const skills = await loadSkills();
   serveStdio(() => createOutformMcpServer(skills), {
     onerror: (error) => process.stderr.write(`outform mcp: ${error.message}\n`),
   });
