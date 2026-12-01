@@ -37,7 +37,11 @@ For JSON input and category discovery, use:
   npx --yes hivenet@^0.7.0 --registry https://hivenet.app --to outform --help
 Dashboard: https://hivenet.app/p/outform`;
 
-export async function submitFeedback(options: FeedbackOptions): Promise<SendFeedbackResult> {
+/** Sends feedback to Outform, labelled with the client it came through: the CLI by default, or the MCP server. */
+export async function submitFeedback(
+  options: FeedbackOptions,
+  client: "outform-cli" | "outform-mcp" = "outform-cli",
+): Promise<SendFeedbackResult> {
   try {
     const { sendFeedback } = await import("hivenet");
     return await sendFeedback({
@@ -45,7 +49,7 @@ export async function submitFeedback(options: FeedbackOptions): Promise<SendFeed
       to: "outform",
       registry: "https://hivenet.app",
       category: options.category ?? "cli",
-      clientName: "outform-cli",
+      clientName: client,
       clientVersion: packageJson.version,
     });
   } catch (error) {

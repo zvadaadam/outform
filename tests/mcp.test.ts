@@ -507,6 +507,7 @@ describe("outform mcp", () => {
       category: "mcp",
       subject: "outform_download",
       feedback: message,
+      client: { name: "outform-mcp", version: "0.4.1" },
     });
   });
 });

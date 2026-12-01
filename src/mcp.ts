@@ -262,7 +262,10 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
       const args = parse(feedbackInput, input);
       if (isFailure(args)) return args;
       try {
-        const result = await submitFeedback({ feedback: args.message, category: args.category, subject: args.subject });
+        const result = await submitFeedback(
+          { feedback: args.message, category: args.category, subject: args.subject },
+          "outform-mcp",
+        );
         if (!result.delivered)
           return failure({
             code: "FEEDBACK_FAILED",
