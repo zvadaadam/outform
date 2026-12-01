@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client, InMemoryTransport, ProtocolError, type CallToolResult } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { createOutformMcpServer } from "../src/mcp";
+import { createOutformMcpServer, loadSkills } from "../src/mcp";
 import { createManagedTools } from "./fixtures/tools";
 
 type Era = "legacy" | "2026-07-28";
@@ -39,7 +41,8 @@ async function folder(name: string) {
 /** An SDK client connected in memory to the server `outform mcp` serves, opening as `era` does. */
 async function connect(era: Era = "legacy") {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  const served = serveStdio(() => createOutformMcpServer(), { transport: serverSide });
+  const skills = await loadSkills();
+  const served = serveStdio(() => createOutformMcpServer(skills), { transport: serverSide });
   const client = new Client(
     { name: "outform-test", version: "1.0.0" },
     { versionNegotiation: { mode: era === "legacy" ? "legacy" : { pin: era } } },
@@ -147,7 +150,7 @@ describe("outform mcp", () => {
     await using(era, async (client) => {
       expect(client.getNegotiatedProtocolVersion()).toBe(era === "legacy" ? "2025-11-25" : era);
       expect(client.getServerVersion()).toMatchObject({ name: "outform", version: "0.4.1" });
-      expect(client.getInstructions()).toContain("The outform skill");
+      expect(client.getInstructions()).toContain("The outform skill (skill://outform/SKILL.md)");
       const { tools } = await client.listTools();
       expect(tools.map((tool) => [tool.name, tool.title])).toEqual([
         ["outform_extract", "Read a link or file"],
@@ -168,6 +171,31 @@ describe("outform mcp", () => {
         ],
       ]);
       for (const tool of tools) expect(tool.inputSchema.additionalProperties).toBe(false);
+    });
+  });
+
+  test.each(eras)("serves the outform skills (%s) with the files' sizes and digests", async (era) => {
+    await using(era, async (client) => {
+      const skills = new SkillsClient(client);
+      expect(skills.supported).toBe(true);
+      const listing = await skills.list();
+      expect(listing.invalid).toEqual([]);
+      const uris = ["skill://outform-feedback/SKILL.md", "skill://outform/SKILL.md"];
+      expect(listing.skills.map((skill) => skill.uri)).toEqual(uris);
+      for (const skill of listing.skills) {
+        const bytes = await readFile(resolve("skills", skill.frontmatter.name, "SKILL.md"));
+        const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+        expect(skill.resources).toEqual([{ uri: skill.uri, digest, size: bytes.length }]);
+        expect((await skills.get(skill.uri)).skill).toEqual(skill);
+        // The SDK client checks the file it reads against the listed size and digest.
+        const file = await skills.read(skill);
+        expect(file.verified).toBe(true);
+        expect(Buffer.from(file.bytes)).toEqual(bytes);
+        // Hosts without the extension read the same file as a plain resource.
+        const { contents } = await client.readResource({ uri: skill.uri });
+        expect(contents).toEqual([{ uri: skill.uri, mimeType: "text/markdown", text: bytes.toString("utf8") }]);
+      }
+      expect((await client.listResources()).resources.map((resource) => resource.uri)).toEqual(uris);
     });
   });
 

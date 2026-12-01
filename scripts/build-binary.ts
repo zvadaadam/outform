@@ -50,6 +50,8 @@ const result = await Bun.build({
     autoloadDotenv: false,
     autoloadBunfig: false,
   },
+  // The MCP server embeds the skills it serves.
+  loader: { ".md": "text" },
   minify: true,
   sourcemap: "linked",
   bytecode: true,

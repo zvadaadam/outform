@@ -1,12 +1,15 @@
 /**
- * `outform mcp`: outform's tools for an agent host, over stdio. One server serves both protocol eras: hosts that open
- * with `initialize` (Claude Code and Codex today) and the 2026-07-28 revision's `server/discover`.
+ * `outform mcp`: outform's tools and skills for an agent host, over stdio. One server serves both protocol eras: hosts
+ * that open with `initialize` (Claude Code and Codex today) and the 2026-07-28 revision's `server/discover`.
  */
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
+import { SkillCatalog, memorySkillFiles } from "@modelcontextprotocol/server/ext/skills";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
+import outformSkill from "../skills/outform/SKILL.md";
+import feedbackSkill from "../skills/outform-feedback/SKILL.md";
 import { download, extract, render } from "./api";
 import { OutformError, invalidOptionsIssue, type OutformIssue } from "./errors";
 import { submitFeedback } from "./feedback";
@@ -18,7 +21,7 @@ import packageJson from "../package.json" with { type: "json" };
 const INSTRUCTIONS =
   "Use outform_extract to read a web page, PDF, YouTube video, public social post or local file as Markdown, text or JSON; a long result comes in pages, so call again with the answer's next as offset. " +
   "Use outform_download to save a public post's videos, audio or images as files, and outform_feedback only to tell the Outform team something specific that was broken, confusing or notably good. " +
-  "The outform skill explains formats, limits and every error.";
+  "The outform skill (skill://outform/SKILL.md) explains formats, limits and every error.";
 
 /** An answer carries at most this many bytes of UTF-8 content. */
 const PAGE_BYTES = 24 * 1024;
@@ -149,7 +152,7 @@ function downloadLogger(context: ServerContext): ExtractLogger {
   };
 }
 
-export function createOutformMcpServer(): McpServer {
+export function createOutformMcpServer(skills?: SkillCatalog): McpServer {
   const server = new McpServer({ name: "outform", version: packageJson.version }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
@@ -281,18 +284,32 @@ export function createOutformMcpServer(): McpServer {
     },
   );
 
+  skills?.attach(server);
   return server;
 }
 
+/** The skills outform ships, for the Skills extension (skills/list, skills/get) and as resources to read. */
+export function loadSkills(): Promise<SkillCatalog> {
+  return SkillCatalog.load(
+    memorySkillFiles({ "outform/SKILL.md": outformSkill, "outform-feedback/SKILL.md": feedbackSkill }),
+  );
+}
+
 /** Serves until the host closes stdin. A problem is one stderr line: the server always starts. */
-export function serveMcp(args: string[] = []): void {
+export async function serveMcp(args: string[] = []): Promise<void> {
   if (args.length) process.stderr.write(`outform mcp: ignoring ${args.join(" ")}; outform mcp takes no options.\n`);
   try {
     providedFfmpeg();
   } catch (error) {
     process.stderr.write(`outform mcp: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  serveStdio(() => createOutformMcpServer(), {
+  const skills = await loadSkills().catch((error: unknown) => {
+    process.stderr.write(
+      `outform mcp: the outform skills are not served: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    return undefined;
+  });
+  serveStdio(() => createOutformMcpServer(skills), {
     onerror: (error) => process.stderr.write(`outform mcp: ${error.message}\n`),
   });
 }

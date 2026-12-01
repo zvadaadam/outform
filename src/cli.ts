@@ -35,6 +35,7 @@ MCP server:
     outform_extract   read a link or a local file, in pages of up to 24 KB
     outform_download  save a public post's media as files, under ~/Downloads/Outform by default
     outform_feedback  tell the Outform team what was broken, confusing or notably good
+  It also serves the outform and outform-feedback skills, at skill://<name>/SKILL.md.
   Add it to a host:
     claude mcp add outform -- outform mcp
     codex mcp add outform -- outform mcp
@@ -334,7 +335,7 @@ export async function run(args: string[]): Promise<void> {
     }
     // Loaded only here, so every other command starts without the MCP SDK.
     const { serveMcp } = await import("./mcp");
-    serveMcp(args.slice(1));
+    await serveMcp(args.slice(1));
     return;
   }
   if (args[0] === "feedback") {
