@@ -38,22 +38,16 @@
       "sha256": "41e9c565594c390622cf968d82fa4135d9e9a11d06c1515644288cbc844e3380"
     },
     "darwin": {
-      "version": "9.1",
-      "baseUrl": "https://ffmpeg.martin-riedl.de/download/macos/",
-      "builds": {
+      "version": "jellyfin-8.1.3-2",
+      "baseUrl": "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/",
+      "assets": {
         "arm64": {
-          "path": "arm64/1795207104_9.1/",
-          "sha256": {
-            "ffmpeg.zip": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
-            "ffprobe.zip": "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"
-          }
+          "name": "jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz",
+          "sha256": "d898cc819e7c4e9219d6410ddbdaada0838f14bec6ff89e283639915394cb43f"
         },
         "x64": {
-          "path": "amd64/1795212433_9.1/",
-          "sha256": {
-            "ffmpeg.zip": "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e",
-            "ffprobe.zip": "41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad"
-          }
+          "name": "jellyfin-ffmpeg_8.1.3-2_portable_mac64-gpl.tar.xz",
+          "sha256": "d394180f1155f84857544a48a99869f5741ccc50c5a1f73d2797429a2b326448"
         }
       }
     }

@@ -192,18 +192,20 @@ const SETUP_CONFIGS: Record<SetupTarget, SetupConfig> = {
         // Static GPL builds without nonfree parts; ffmpeg-static's arm64 build is not redistributable.
         if ((await hasCommand("ffmpeg")) && (await hasCommand("ffprobe"))) return [];
         const release = assets.ffmpeg.darwin;
-        const build = (release.builds as Record<string, { path: string; sha256: Record<string, string> }>)[
-          process.arch
+        const asset = (release.assets as Record<string, { name: string; sha256: string }>)[process.arch];
+        if (!asset) return null;
+        return [
+          {
+            kind: "tar",
+            url: release.baseUrl + asset.name,
+            sha256: asset.sha256,
+            destination: dirname(toolPath("ffmpeg")),
+            label: `ffmpeg/ffprobe ${release.version}`,
+            // Both executables sit at the archive's root.
+            directory: "",
+            files: ["ffmpeg", "ffprobe"],
+          },
         ];
-        if (!build) return null;
-        return (["ffmpeg", "ffprobe"] as const).map((command) => ({
-          kind: "zip" as const,
-          url: `${release.baseUrl}${build.path}${command}.zip`,
-          sha256: build.sha256[`${command}.zip`]!,
-          destination: dirname(toolPath(command)),
-          label: `${command} ${release.version}`,
-          files: [command],
-        }));
       }
       if (process.platform === "linux" && process.arch === "x64") {
         if ((await hasCommand("ffmpeg")) && (await hasCommand("ffprobe"))) return [];
@@ -465,7 +467,14 @@ async function installTar(step: Extract<SetupStep, { kind: "tar" }>): Promise<vo
   try {
     const archive = join(dir, "tool.tar");
     await downloadFile(step.url, archive, step);
-    await runCommand(["tar", "-xf", archive, "-C", dir, ...step.files.map((file) => `${step.directory}/${file}`)]);
+    await runCommand([
+      "tar",
+      "-xf",
+      archive,
+      "-C",
+      dir,
+      ...step.files.map((file) => (step.directory ? `${step.directory}/${file}` : file)),
+    ]);
     // Read every required file before publishing, dereferencing the pinned archive's library symlinks.
     const files = await Promise.all(
       step.files.map(async (file) => ({ file, data: await readFile(join(dir, step.directory, file)) })),

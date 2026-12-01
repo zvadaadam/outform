@@ -24,8 +24,8 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
   const original = { ...process.env };
   let fetchSpy: ReturnType<typeof spyOn> | undefined;
   const hashes = { ...assets.deno.sha256 };
-  const macBuilds = assets.ffmpeg.darwin.builds as Record<string, { path: string; sha256: Record<string, string> }>;
-  const macHashes = Object.fromEntries(Object.entries(macBuilds).map(([arch, build]) => [arch, { ...build.sha256 }]));
+  const macAssets = assets.ffmpeg.darwin.assets as Record<string, { name: string; sha256: string }>;
+  const macHashes = Object.fromEntries(Object.entries(macAssets).map(([arch, asset]) => [arch, asset.sha256]));
 
   async function executable(path: string, body: string) {
     await mkdir(dirname(path), { recursive: true });
@@ -48,7 +48,7 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
     fetchSpy?.mockRestore();
     fetchSpy = undefined;
     Object.assign(assets.deno.sha256, hashes);
-    for (const [arch, build] of Object.entries(macBuilds)) Object.assign(build.sha256, macHashes[arch]);
+    for (const [arch, asset] of Object.entries(macAssets)) asset.sha256 = macHashes[arch]!;
     for (const name of ["OUTFORM_TOOLS_DIR", "PATH", "WHISPER_MODEL", "OUTFORM_FFMPEG", "OUTFORM_FFPROBE"]) {
       if (original[name] === undefined) delete process.env[name];
       else process.env[name] = original[name];
@@ -163,35 +163,41 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
   });
 
   test.skipIf(process.platform !== "darwin")(
-    "macOS installs the pinned FFmpeg 9.1 zips from martin-riedl.de and records them",
+    "macOS installs the pinned jellyfin-ffmpeg archive and records its two executables",
     async () => {
       const plan = (await getSetupPlans(["ffmpeg"]))[0];
-      const build = macBuilds[process.arch]!;
-      expect(plan?.steps).toEqual(
-        ["ffmpeg", "ffprobe"].map((command) => ({
-          kind: "zip",
-          url: `https://ffmpeg.martin-riedl.de/download/macos/${build.path}${command}.zip`,
-          sha256: build.sha256[`${command}.zip`]!,
-          destination: dirname(toolPath(command)),
-          label: `${command} 9.1`,
-          files: [command],
-        })),
-      );
-      const archives: Record<string, Uint8Array> = {};
-      for (const command of ["ffmpeg", "ffprobe"]) {
-        archives[command] = zipSync({ [command]: strToU8(`#!/bin/sh\necho "${command} version 9.1-test"\n`) });
-        build.sha256[`${command}.zip`] = createHash("sha256").update(archives[command]!).digest("hex");
-      }
+      const asset = macAssets[process.arch]!;
+      expect(plan?.steps).toEqual([
+        {
+          kind: "tar",
+          url: `https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/${asset.name}`,
+          sha256: asset.sha256,
+          destination: dirname(toolPath("ffmpeg")),
+          label: "ffmpeg/ffprobe jellyfin-8.1.3-2",
+          directory: "",
+          files: ["ffmpeg", "ffprobe"],
+        },
+      ]);
+      // An archive shaped like Jellyfin's: both executables at its root.
+      const staging = join(root, "archive");
+      for (const command of ["ffmpeg", "ffprobe"])
+        await executable(join(staging, command), `echo "${command} version 8.1.3-Jellyfin"`);
+      const archive = join(root, "ffmpeg.tar.xz");
+      expect(
+        (await waitForResult(spawn(["/usr/bin/tar", "-cJf", archive, "-C", staging, "ffmpeg", "ffprobe"]))).exitCode,
+      ).toBe(0);
+      const bytes = await readFile(archive);
+      asset.sha256 = createHash("sha256").update(bytes).digest("hex");
       const requested: string[] = [];
       fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-        const url = String(input);
-        requested.push(url);
-        return new Response(archives[basename(url, ".zip")]);
+        requested.push(String(input));
+        return new Response(bytes);
       });
+      process.env.PATH = `${host}:/usr/bin:/bin`;
       expect((await installTargets(["ffmpeg"])).ready).toBe(true);
-      expect(requested.map((url) => basename(url))).toEqual(["ffmpeg.zip", "ffprobe.zip"]);
+      expect(requested.map((url) => basename(url))).toEqual([asset.name]);
       expect(await hasManagedTool("ffmpeg")).toBe(true);
-      expect((await waitForResult(spawn(["ffprobe", "-version"]))).stdout).toContain("ffprobe version 9.1-test");
+      expect((await waitForResult(spawn(["ffprobe", "-version"]))).stdout).toContain("ffprobe version 8.1.3-Jellyfin");
     },
   );
 
