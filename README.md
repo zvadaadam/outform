@@ -327,7 +327,7 @@ cp -r node_modules/outform/skills/outform .claude/skills/outform
 `outform mcp` serves outform to an agent host over MCP on stdio, with three tools:
 
 - `outform_extract` reads a link or a local file, given by absolute path, as Markdown, text or JSON. A long result comes in pages of at most 24 KB: call again with `offset` set to the answer's `next` until `next` is null.
-- `outform_download` saves a public post's videos, audio or images in a new folder under `~/Downloads/Outform`, or under an absolute `directory`, and answers each file's absolute path. `audio`, `resolution` and `maxItems` work as they do for `outform download`.
+- `outform_download` saves a public post's videos, audio or images in a new folder under `~/Downloads/Outform`, or under an absolute `directory`, and answers each file's absolute path. `audio` and `resolution` work as `--audio` and `--resolution` do for `outform download`; `maxItems` refuses a post with more items than that.
 - `outform_feedback` sends feedback to the Outform team, as `outform feedback` does.
 
 It also serves the `outform` and `outform-feedback` skills through the MCP Skills extension, and as `skill://` resources for hosts without it.
