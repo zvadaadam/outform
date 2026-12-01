@@ -22,10 +22,12 @@ export function mediaDependencies(platform: MediaPlatform | null): string[] {
 async function loadMedia(link: string, logger: ExtractLogger, signal?: AbortSignal): Promise<ResolvedMedia> {
   signal?.throwIfAborted();
   let url = link;
-  if (shareLinkPlatform(link)) {
+  const shared = shareLinkPlatform(link);
+  if (shared) {
     logProgress("Opening share link...", logger);
     url = await resolveShareLink(link, signal);
-    if (!loginOnlyLink(url) && (shareLinkPlatform(url) || !mediaPlatform(url)))
+    // Only a post on the share link's own platform counts, never another site's address it redirects to.
+    if (!loginOnlyLink(url) && (shareLinkPlatform(url) || mediaPlatform(url) !== shared))
       throw mediaError(
         `The share link led to ${url}, not to a post outform can save. It may have expired or need a login, which outform does not use. Open it in a browser and copy the post's address.`,
         link,

@@ -477,6 +477,8 @@ describe("share links", () => {
   test.each([
     ["https://www.instagram.com/share/reel/expired", "https://www.instagram.com/share/reel/expired"],
     ["https://www.instagram.com/share/x1", "https://www.instagram.com/accounts/login/?next=%2Fshare%2Fx1"],
+    // A post, but on another platform than the share link's own.
+    ["https://www.instagram.com/share/x2", "https://x.com/creator/status/123"],
   ])("refuses %s when it leads to %s instead of a post", async (link, final) => {
     const f = await fixture([]);
     const result = await f.run(["src/bin.ts", "download", link, "--json"], {
