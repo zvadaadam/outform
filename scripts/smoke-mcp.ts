@@ -11,9 +11,18 @@ const client = new Client({ name: "outform-smoke", version: "1.0.0" });
 await client.connect(new StdioClientTransport({ command: resolve(executable), args: ["mcp"], stderr: "inherit" }));
 try {
   const { tools } = await client.listTools();
+  // Each tool lists its inputs, strictly: the schemas outform lists rest on the SDK at its exact pin.
   assert.deepEqual(
-    tools.map((tool) => tool.name),
-    ["outform_extract", "outform_download", "outform_feedback"],
+    tools.map((tool) => [
+      tool.name,
+      Object.keys(tool.inputSchema.properties ?? {}),
+      tool.inputSchema.additionalProperties,
+    ]),
+    [
+      ["outform_extract", ["source", "format", "lang", "offset"], false],
+      ["outform_download", ["url", "directory", "audio", "resolution", "maxItems"], false],
+      ["outform_feedback", ["category", "subject", "message"], false],
+    ],
   );
   const { skills } = await new SkillsClient(client).list();
   assert.deepEqual(
