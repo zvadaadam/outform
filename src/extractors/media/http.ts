@@ -37,6 +37,36 @@ export async function fetchMediaPage(
   }
 }
 
+// Instagram answers share links with an error page unless the request looks like a browser navigation.
+const SHARE_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+  Accept: "text/html",
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+};
+
+/** Follow a share link's redirects (public addresses only, a few hops) and return the address it reaches. */
+export async function resolveShareLink(url: string, signal?: AbortSignal): Promise<string> {
+  let response: Response;
+  try {
+    response = await publicFetch(url, {
+      headers: SHARE_HEADERS,
+      signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
+    });
+  } catch {
+    signal?.throwIfAborted();
+    throw mediaError(
+      "Could not open the share link. Check your connection and retry later; only public servers are allowed.",
+      url,
+    );
+  }
+  await response.body?.cancel();
+  if (!response.ok) throw mediaSourceFailure(`HTTP ${response.status}`, url);
+  return response.url;
+}
+
 export async function downloadHttpMedia(
   url: string,
   kind: "image" | "audio",

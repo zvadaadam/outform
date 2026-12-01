@@ -1,5 +1,53 @@
 import { describe, expect, test } from "bun:test";
-import { detectUrlType, extractYouTubeId, extractDomain, isValidUrl, mediaPlatform } from "../../src/utils/url";
+import {
+  detectUrlType,
+  extractYouTubeId,
+  extractDomain,
+  isValidUrl,
+  loginOnlyLink,
+  mediaPlatform,
+  shareLinkPlatform,
+} from "../../src/utils/url";
+
+describe("YouTube links whose v= is not the first parameter", () => {
+  test.each([
+    "https://www.youtube.com/watch?app=desktop&v=aqz-KE-bpKQ",
+    "https://m.youtube.com/watch?app=desktop&v=aqz-KE-bpKQ",
+    "https://www.youtube.com/watch?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf&v=aqz-KE-bpKQ&index=2",
+    "https://www.youtube.com/watch?feature=shared&v=aqz-KE-bpKQ",
+  ])("reads v from the query of %s", (url) => {
+    expect(extractYouTubeId(url)).toBe("aqz-KE-bpKQ");
+    expect(mediaPlatform(url)).toBe("youtube");
+    expect(detectUrlType(url)).toBe("youtube");
+  });
+
+  test.each([
+    "https://www.youtube.com/watch?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
+    "https://www.youtube.com/watch?v=too-short",
+    "https://www.youtube.com.example.org/watch?v=aqz-KE-bpKQ",
+    "https://example.com/watch?v=aqz-KE-bpKQ",
+  ])("finds no video in %s", (url) => expect(extractYouTubeId(url)).toBeNull());
+});
+
+describe("share links", () => {
+  test.each([
+    ["https://www.instagram.com/share/_a7bsO89b", "instagram"],
+    ["https://www.instagram.com/share/reel/_gdkGEJBn/", "instagram"],
+    ["https://www.tiktok.com/t/ZTRC5xgJp/", "tiktok"],
+    ["https://www.reddit.com/r/Volumeeating/s/rbpk7NYWv0", "reddit"],
+  ])("%s is a %s share link to follow", (url, platform) => {
+    expect(shareLinkPlatform(url)).toBe(platform as never);
+    expect(mediaPlatform(url)).toBe(platform as never);
+  });
+
+  test.each([
+    ["https://www.instagram.com/stories/natgeo/3512345678901234567/", "Instagram stories need a login"],
+    ["https://www.facebook.com/share/p/C3DxyLM3Bf8R8a3u/", "Facebook post share links open only after logging in"],
+  ])("%s is refused with the login it needs", (url, message) => {
+    expect(loginOnlyLink(url)).toContain(message);
+    expect(mediaPlatform(url)).toBeNull();
+  });
+});
 
 describe("detectUrlType", () => {
   test("detects standard YouTube URLs", () => {

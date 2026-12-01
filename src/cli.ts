@@ -76,6 +76,7 @@ Commands:
 
 Media downloads:
   Instagram, X/Twitter, TikTok, Pinterest, Facebook, Reddit, Vimeo, and YouTube post/video URLs.
+  Share links (instagram.com/share/..., tiktok.com/t/..., reddit.com/r/<name>/s/...) are followed to the post.
   Spotify public podcast audio also works; no music or preview downloads.
   Saves media and metadata.json under ./outform-downloads, or --output <directory>.
   MP4/MP3 exports require ffmpeg/ffprobe; run outform install ffmpeg. Ctrl-C removes temporary files.

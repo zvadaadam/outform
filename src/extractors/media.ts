@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/pr
 import { basename, extname, join, resolve } from "node:path";
 import { hasCommand } from "../utils/deps";
 import { providedFfmpeg } from "../utils/process";
-import { mediaPlatform, type MediaPlatform } from "../utils/url";
+import { loginOnlyLink, mediaPlatform, shareLinkPlatform, type MediaPlatform } from "../utils/url";
 import { logProgress, progressReporter, silentLogger, type ExtractLogger } from "../utils/log";
 import { OutformError, mediaError, missingDependencyIssue, invalidOptionsIssue } from "../errors";
 import type { MediaResult, ResolvedMedia, MediaSaveOptions } from "./media/metadata";
@@ -10,7 +10,7 @@ import { loadYtDlpInfo, resolveYtDlpInfo, downloadYtDlpMedia } from "./media/yt-
 import { resolveTikTok } from "./media/tiktok";
 import { resolvePinterest } from "./media/pinterest";
 import { resolveSpotify } from "./media/spotify";
-import { downloadHttpMedia } from "./media/http";
+import { downloadHttpMedia, resolveShareLink } from "./media/http";
 import { checkDuration, convertMediaAudio, convertMediaVideo, hashMediaFile, verifyMediaFile } from "./media/files";
 export type { MediaAsset, MediaResult } from "./media/metadata";
 
@@ -19,8 +19,20 @@ export function mediaDependencies(platform: MediaPlatform | null): string[] {
   return platform === "youtube" ? ["yt-dlp", "deno"] : ["yt-dlp"];
 }
 
-async function loadMedia(url: string, logger: ExtractLogger, signal?: AbortSignal): Promise<ResolvedMedia> {
+async function loadMedia(link: string, logger: ExtractLogger, signal?: AbortSignal): Promise<ResolvedMedia> {
   signal?.throwIfAborted();
+  let url = link;
+  if (shareLinkPlatform(link)) {
+    logProgress("Opening share link...", logger);
+    url = await resolveShareLink(link, signal);
+    if (!loginOnlyLink(url) && (shareLinkPlatform(url) || !mediaPlatform(url)))
+      throw mediaError(
+        `The share link led to ${url}, not to a post outform can save. It may have expired or need a login, which outform does not use. Open it in a browser and copy the post's address.`,
+        link,
+      );
+  }
+  const login = loginOnlyLink(url);
+  if (login) throw mediaError(login, link, "LOGIN_REQUIRED");
   const platform = mediaPlatform(url);
   if (!platform)
     throw mediaError(

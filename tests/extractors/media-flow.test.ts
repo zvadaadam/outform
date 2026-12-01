@@ -65,6 +65,14 @@ async function fixture(entries: unknown[], videoTools = false, metadataOverrides
     preload,
     `import { mock } from "bun:test";
     mock.module(${JSON.stringify(resolve("src/utils/public-fetch.ts"))}, () => ({ publicFetch: async (url, options) => {
+      const shared = JSON.parse(process.env.OUTFORM_TEST_SHARES || "{}")[String(url)];
+      if (shared) {
+        const calls = process.env.OUTFORM_TEST_SHARE_CALLS;
+        if (calls) require("node:fs").appendFileSync(calls, String(url) + " " + JSON.stringify(options.headers) + "\\n");
+        const response = new Response("redirected");
+        Object.defineProperty(response, "url", { value: shared });
+        return response;
+      }
       const failure = process.env.OUTFORM_TEST_PAGE_FAILURE;
       if (failure === "network") throw new Error("fetch failed: internal details");
       if (failure === "body") return new Response(new ReadableStream({start(controller) { controller.error(new Error("body failure")); }}));
@@ -420,6 +428,77 @@ describe("social CLI and API downloads", () => {
       expect(result.data.code).toBe("INVALID_OPTIONS");
     }
     expect(await readdir(f.tools.root)).not.toContain("calls");
+  });
+});
+
+describe("share links", () => {
+  test.each([
+    [
+      "https://www.instagram.com/share/reel/_gdkGEJBn",
+      "https://www.instagram.com/reel/DJvkjAlvNc8/?igsh=QkFfQVp3Q3ZnTw%3D%3D",
+    ],
+    ["https://www.instagram.com/share/_a7bsO89b", "https://www.instagram.com/p/DEff-OiJg6-/?igsh=QkFKVzVET2lpbw%3D%3D"],
+    [
+      "https://www.reddit.com/r/Volumeeating/s/rbpk7NYWv0",
+      "https://www.reddit.com/r/Volumeeating/comments/10b6ze7/crispy_oilfree_eggplant_with_greek_yogurt_herb/",
+    ],
+  ])("follows %s to the post it names", async (link, post) => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response(png, { headers: { "Content-Type": "image/png" } }) });
+    try {
+      const f = await fixture([{ ...photo("one", server.url.href), outform_image: true }]);
+      const shares = join(f.tools.root, "share-calls");
+      const result = await f.run(["src/bin.ts", "download", link, "--output", f.output, "--json"], {
+        OUTFORM_TEST_SHARES: JSON.stringify({ [link]: post }),
+        OUTFORM_TEST_SHARE_CALLS: shares,
+      });
+      expect(result.exit).toBe(0);
+      expect(result.data.source).toBe(post);
+      expect(result.stderr).toContain("Opening share link...");
+      expect(await readFile(f.calls, "utf8")).toContain(`-- ${post}\n`);
+      // Browser navigation headers: Instagram serves an error page to other requests.
+      expect(await readFile(shares, "utf8")).toContain('"Sec-Fetch-Mode":"navigate"');
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test.each([
+    ["https://www.tiktok.com/t/ZTRC5xgJp/", "https://www.tiktok.com/?_r=1"],
+    ["https://www.instagram.com/share/reel/expired", "https://www.instagram.com/share/reel/expired"],
+    ["https://www.instagram.com/share/x1", "https://www.instagram.com/accounts/login/?next=%2Fshare%2Fx1"],
+  ])("refuses %s when it leads to %s instead of a post", async (link, final) => {
+    const f = await fixture([]);
+    const result = await f.run(["src/bin.ts", "download", link, "--json"], {
+      OUTFORM_TEST_SHARES: JSON.stringify({ [link]: final }),
+    });
+    expect(result.exit).toBe(1);
+    expect(result.data.issues[0].code).toBe("MEDIA_UNAVAILABLE");
+    expect(result.data.issues[0].message).toContain(`The share link led to ${final}, not to a post outform can save.`);
+    expect(await Bun.file(f.calls).exists()).toBe(false);
+  });
+
+  test.each([
+    ["https://www.instagram.com/stories/natgeo/3512345678901234567/", "Instagram stories need a login"],
+    ["https://www.facebook.com/share/p/C3DxyLM3Bf8R8a3u/", "Facebook post share links open only after logging in"],
+  ])("refuses %s without a request because it needs a login", async (link, message) => {
+    const f = await fixture([]);
+    const shares = join(f.tools.root, "share-calls");
+    const result = await f.run(["src/bin.ts", "download", link, "--json"], { OUTFORM_TEST_SHARE_CALLS: shares });
+    expect(result.exit).toBe(1);
+    expect(result.data.issues[0].code).toBe("LOGIN_REQUIRED");
+    expect(result.data.issues[0].message).toContain(message);
+    expect(await Bun.file(shares).exists()).toBe(false);
+    expect(await Bun.file(f.calls).exists()).toBe(false);
+  });
+
+  test("a share link that leads to an Instagram story gets the story message", async () => {
+    const f = await fixture([]);
+    const link = "https://www.instagram.com/share/s1";
+    const result = await f.run(["src/bin.ts", "download", link, "--json"], {
+      OUTFORM_TEST_SHARES: JSON.stringify({ [link]: "https://www.instagram.com/stories/natgeo/3512345678901234567/" }),
+    });
+    expect(result.data.issues[0].code).toBe("LOGIN_REQUIRED");
+    expect(result.data.issues[0].message).toContain("Instagram stories need a login");
   });
 });
 

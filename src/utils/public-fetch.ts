@@ -43,6 +43,12 @@ export function isPublicAddress(address: string): boolean {
 const blocked = () =>
   new Error("The media URL points to a private or reserved network address. Only public media servers are allowed.");
 
+/** Report the address that answered, after redirects, as fetch() does in Response.url. */
+function answeredBy(response: Response, url: URL): Response {
+  Object.defineProperty(response, "url", { value: url.href });
+  return response;
+}
+
 /** GET a public media resource, validating DNS at connection time and every redirect. */
 export async function publicFetch(
   input: string | URL,
@@ -113,12 +119,15 @@ export async function publicFetch(
     }
     if ([204, 205, 304].includes(status)) {
       response.destroy();
-      return new Response(null, { status, headers });
+      return answeredBy(new Response(null, { status, headers }), url);
     }
-    return new Response(Readable.toWeb(decoder ? response.pipe(decoder) : response) as ReadableStream<Uint8Array>, {
-      status,
-      headers,
-    });
+    return answeredBy(
+      new Response(Readable.toWeb(decoder ? response.pipe(decoder) : response) as ReadableStream<Uint8Array>, {
+        status,
+        headers,
+      }),
+      url,
+    );
   }
   throw new Error("The media server redirected too many times. Retry the original post URL later.");
 }
