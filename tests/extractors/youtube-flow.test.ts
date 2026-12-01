@@ -56,6 +56,12 @@ if [ "$1" = '--help' ]; then
   printf 'usage: whisper-cli --model --file --output-json --output-file\\n'
   exit 0
 fi
+if [ -n "$OUTFORM_TEST_WHISPER_STALL" ]; then
+  # Started before "ready", so the abort's group-wide SIGTERM reaches it. PATH holds only test providers.
+  (/bin/sleep 2; printf orphan > "$OUTFORM_TEST_ORPHAN") &
+  printf ready > "$OUTFORM_TEST_READY"
+  /bin/sleep 30
+fi
 printf '%s\\n' "$*" >> "$OUTFORM_TEST_WHISPER_CALLS"
 while [ "$#" -gt 0 ]; do
   if [ "$1" = '--output-file' ]; then
@@ -242,3 +248,32 @@ describe("YouTube extraction with owned tool fixtures", () => {
     expect(whisperCalls).toContain("--output-json --output-file");
   });
 });
+
+test("a signal stops a long Whisper transcription and every process it started", async () => {
+  const tools = await fixture({ whisper: true, captions: false });
+  const ready = join(tools.root, "ready");
+  const orphan = join(tools.root, "orphan");
+  const script = `import { extract } from ${JSON.stringify(resolve("src/api.ts"))};
+    const controller = new AbortController();
+    const watch = setInterval(async () => {
+      if (await Bun.file(${JSON.stringify(ready)}).exists()) { clearInterval(watch); controller.abort(); }
+    }, 20);
+    try {
+      await extract(${JSON.stringify(source)}, { signal: controller.signal });
+      console.log(JSON.stringify({ finished: true }));
+    } catch (error) {
+      console.log(JSON.stringify({ code: error.code, message: error.message }));
+    } finally {
+      clearInterval(watch);
+    }`;
+  const child = Bun.spawn([process.execPath, "--preload", tools.preload, "-e", script], {
+    env: { ...tools.env, OUTFORM_TEST_WHISPER_STALL: "1", OUTFORM_TEST_READY: ready, OUTFORM_TEST_ORPHAN: orphan },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  expect(JSON.parse(stdout)).toEqual({ code: "EXTRACTION_FAILED", message: "Extraction cancelled." });
+  // The stand-in's background child writes after 2 s unless the abort stopped its process group.
+  await Bun.sleep(2200);
+  expect(await Bun.file(orphan).exists()).toBe(false);
+}, 20_000);

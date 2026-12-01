@@ -17,7 +17,7 @@ export interface WebResult {
   excerpt: string | null;
 }
 
-export async function extractWeb(source: string, logger?: ExtractLogger): Promise<WebResult> {
+export async function extractWeb(source: string, logger?: ExtractLogger, signal?: AbortSignal): Promise<WebResult> {
   const remote = isValidUrl(source);
   const s = spin(remote ? "Fetching page..." : "Reading file...", logger);
 
@@ -33,7 +33,7 @@ export async function extractWeb(source: string, logger?: ExtractLogger): Promis
           Accept: "text/html,application/xhtml+xml",
         },
         redirect: "follow",
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
       });
     } catch (e: any) {
       s.stop("Fetch failed");
@@ -47,7 +47,7 @@ export async function extractWeb(source: string, logger?: ExtractLogger): Promis
 
     content = await response.text();
   } else {
-    content = await readFile(source, "utf8");
+    content = await readFile(source, { encoding: "utf8", signal });
     normalizedSource = resolve(source);
   }
 

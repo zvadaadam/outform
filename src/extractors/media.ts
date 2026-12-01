@@ -67,8 +67,12 @@ async function loadMedia(link: string, logger: ExtractLogger, signal?: AbortSign
   }
 }
 
-export async function extractMedia(url: string, logger: ExtractLogger = silentLogger): Promise<MediaResult> {
-  return (await loadMedia(url, logger)).result;
+export async function extractMedia(
+  url: string,
+  logger: ExtractLogger = silentLogger,
+  signal?: AbortSignal,
+): Promise<MediaResult> {
+  return (await loadMedia(url, logger, signal)).result;
 }
 
 function failureFor(error: unknown, source: string, signal?: AbortSignal): OutformError {

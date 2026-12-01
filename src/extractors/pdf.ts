@@ -73,7 +73,7 @@ export interface PdfResult {
   content: string;
 }
 
-export async function extractPdf(source: string, logger?: ExtractLogger): Promise<PdfResult> {
+export async function extractPdf(source: string, logger?: ExtractLogger, signal?: AbortSignal): Promise<PdfResult> {
   const remote = isValidUrl(source);
   const s = spin(remote ? "Downloading PDF..." : "Reading PDF...", logger);
 
@@ -88,7 +88,7 @@ export async function extractPdf(source: string, logger?: ExtractLogger): Promis
           Accept: "application/pdf,*/*",
         },
         redirect: "follow",
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]),
       });
     } catch (e: any) {
       s.stop("Download failed");
@@ -112,7 +112,7 @@ export async function extractPdf(source: string, logger?: ExtractLogger): Promis
 
     buffer = await response.arrayBuffer();
   } else {
-    const file = await readFile(source);
+    const file = await readFile(source, { signal });
     buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
   }
 

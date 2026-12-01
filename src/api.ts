@@ -45,6 +45,8 @@ export interface ExtractOptions {
   provider?: ExtractProvider;
   urlType?: UrlType;
   logger?: ExtractLogger;
+  /** Stops the extraction, including a long audio transcription; it then rejects with "Extraction cancelled." */
+  signal?: AbortSignal;
 }
 
 export interface InspectOptions {
@@ -362,13 +364,15 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
   const chaptersRequested = options.chapters ?? false;
   const lang = options.lang ?? "en";
   const urlType = inspection.type!;
+  const { signal } = options;
 
   try {
+    signal?.throwIfAborted();
     switch (urlType) {
       case "media":
-        return mediaExtractResult(url, await extractMedia(url, logger));
+        return mediaExtractResult(url, await extractMedia(url, logger, signal));
       case "web": {
-        const result = await extractWeb(url, logger);
+        const result = await extractWeb(url, logger, signal);
         const json = buildWebJson(result);
 
         return {
@@ -383,7 +387,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
         };
       }
       case "youtube": {
-        const result = await extractYouTube(url, lang, logger);
+        const result = await extractYouTube(url, lang, logger, signal);
         if (chaptersRequested && !result.chapters?.length) {
           try {
             const provider = await detectProvider(options.provider, false);
@@ -415,7 +419,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
         };
       }
       case "pdf": {
-        const result = await extractPdf(url, logger);
+        const result = await extractPdf(url, logger, signal);
         const json = buildPdfJson(result);
 
         return {
@@ -431,13 +435,15 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
       }
     }
   } catch (error: unknown) {
-    throw OutformError.fromUnknown(error, {
+    const issue: OutformIssue = {
       code: "EXTRACTION_FAILED",
       message: `Failed to extract content from ${url}`,
       url,
       urlType,
       capability: urlType,
-    });
+    };
+    if (signal?.aborted) throw new OutformError({ ...issue, message: "Extraction cancelled." }, { cause: error });
+    throw OutformError.fromUnknown(error, issue);
   }
 }
 
