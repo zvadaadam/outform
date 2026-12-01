@@ -8,6 +8,24 @@ import {
   type SetupPlan,
 } from "../src/setup";
 import { installHintsFor, manualInstallHintsFor } from "../src/utils/deps";
+import assets from "../src/utils/tool-assets.json";
+
+describe("pinned yt-dlp", () => {
+  test("is 2026.11.23 with every platform's SHA-256 from the release's SHA2-256SUMS", () => {
+    expect(assets.youtube.version).toBe("2026.11.23");
+    expect(assets.youtube.baseUrl).toBe("https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/");
+    // Copied from https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/SHA2-256SUMS
+    expect(assets.youtube.sha256).toEqual({
+      "yt-dlp.exe": "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
+      "yt-dlp_arm64.exe": "9bb324203d02970b70dab6c9f6a48bd5ff185db7859d562cdacd1dc655ccb72a",
+      "yt-dlp_linux": "249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d",
+      "yt-dlp_linux_aarch64": "fb847a2e4a9ddc8cf5fcfb4bb7f42ba8969ecf72068def0278074f9d300bd13c",
+      "yt-dlp_macos": "57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb",
+      "yt-dlp_musllinux": "2c8e854c85f713bee8fa654ba40f39952f0885d9581b90fe7c911ffa56ee2366",
+      "yt-dlp_musllinux_aarch64": "af5ea01471dc4ba7df0093ab089c27c156fc2ee9d0210e2bb3a498c13b44f16b",
+    });
+  });
+});
 
 describe("ytDlpAssetName", () => {
   test("maps linux architectures to standalone binaries", () => {
