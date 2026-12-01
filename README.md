@@ -124,7 +124,7 @@ For other social downloads, `outform install youtube ffmpeg` prepares the shared
 | `--audio`           | MP3 audio only; photos omitted         |
 | `--format original` | Source formats; no re-encoding         |
 
-Outform prefers H.264/AAC streams at the best available resolution. Compatible MP4 files are kept byte-for-byte; compatible streams in another container are repackaged without encoding. Other video tracks are encoded as H.264/yuv420p, and incompatible audio tracks as AAC. HDR video is tone-mapped to SDR for playback compatibility; original mode preserves HDR. Silent videos remain silent. Encoding takes extra time and may slightly change quality; it does not improve the source. `--format original` preserves source formats and avoids encoding. MP4/MP3 exports require FFmpeg and FFprobe; image-only posts do not.
+Outform prefers H.264/AAC streams at the best available resolution. Compatible MP4 files are kept byte-for-byte; compatible streams in another container are repackaged without encoding. Other video tracks are encoded as H.264/yuv420p, and incompatible audio tracks as AAC. HDR video is tone-mapped to SDR for playback compatibility; original mode preserves HDR. Silent videos remain silent. Encoding takes extra time and may slightly change quality; it does not improve the source. `--format original` preserves source formats and avoids encoding. MP4/MP3 exports require FFmpeg and FFprobe; image-only posts do not. Apps that ship their own FFmpeg can [provide it](#your-own-ffmpeg).
 
 `--json` and `--text` change only the report. Advanced format overrides remain available: `--format mp4` explicitly selects the default, and `--format mp3` is equivalent to `--audio`. Existing `--format md|txt|json` report options still work with downloads and use the default media export. Use `outform download --help` for focused usage.
 
@@ -240,7 +240,7 @@ To install or repair part of the toolchain, use `outform install <target>`. Mult
 
 ### Platform requirements
 
-- **macOS:** Homebrew is required for Whisper. Setup reuses compatible `whisper.cpp` (>= 1.9.2 and < 2.0.0) or requests a prebuilt bottle. Bottle availability depends on macOS version and architecture; setup does not compile from source. Apple Silicon has been smoke-tested. Intel and older macOS require a compatible Homebrew installation.
+- **macOS:** Homebrew is required for Whisper. Setup reuses compatible `whisper.cpp` (>= 1.9.2 and < 2.0.0) or requests a prebuilt bottle. Bottle availability depends on macOS version and architecture; setup does not compile from source. Apple Silicon has been smoke-tested. Intel and older macOS require a compatible Homebrew installation. FFmpeg and FFprobe are static FFmpeg 9.1 builds from [ffmpeg.martin-riedl.de](https://ffmpeg.martin-riedl.de) (GPL v3, built without nonfree parts, macOS 12 or later). Rerun `outform install ffmpeg` after upgrading from 0.4.0 or earlier to replace the previous macOS build.
 - **Linux:** glibc, x64 or arm64, and `tar`. Linux x64 FFmpeg uses a pinned BtbN build and also requires glibc >= 2.28, kernel >= 4.18, and `xz` (`sudo apt-get install -y tar xz-utils` on Debian/Ubuntu). Rerun `outform install ffmpeg` after upgrading to replace the older x64 build, which can crash on HLS streams. Whisper uses upstream binaries with OpenMP and C++ runtimes. On Debian/Ubuntu, setup can install missing runtimes when already root; otherwise it reports `sudo apt-get update && sudo apt-get install -y libgomp1 libstdc++6`. Ubuntu 22.04/24.04 and Debian 12 were smoke-tested, with x64 under emulation.
 - **Windows x64:** setup downloads prebuilt extraction tools.
 - Other systems, including Linux musl, do not have fully supported video setup. Built-in extraction remains available.
@@ -252,6 +252,18 @@ Direct downloads use pinned versions and SHA-256 checks. Tools live under `~/.lo
 macOS Whisper is linked from Homebrew under `whisper/homebrew/`. Setup validates its version and CLI options and records its executable hash. Rerun setup after Homebrew upgrades or when files are missing or damaged.
 
 The English model is also pinned and verified. Set `WHISPER_MODEL` to use your own compatible model. Other host extraction tools and legacy model locations are not reused.
+
+### Your own FFmpeg
+
+An app that ships FFmpeg can make outform use it instead of a managed copy:
+
+```bash
+OUTFORM_FFMPEG=/Applications/Example.app/Contents/Resources/ffmpeg \
+OUTFORM_FFPROBE=/Applications/Example.app/Contents/Resources/ffprobe \
+  outform download 'https://www.instagram.com/reel/DfAZMAjseOQ/' --json
+```
+
+Set both variables to absolute paths of executables; setting only one, or a relative path, is refused with `INVALID_OPTIONS`. Outform then runs these files for every FFmpeg and FFprobe step and passes `OUTFORM_FFMPEG` to yt-dlp as `--ffmpeg-location` (yt-dlp looks for its own optional ffprobe in the same folder). `outform install ffmpeg` downloads nothing, and `outform doctor` lists FFmpeg as provided, with both paths in `doctor --json` under `provided`. If the build lacks something an export needs, that export fails with `MISSING_DEPENDENCY` and names it in `dependency`: `libmp3lame` for MP3, `zscale` (or `tonemap`) for HDR tone-mapping, and `libx264` or `aac` when a stream must be re-encoded. Other exports keep working, including MP4s whose H.264/AAC streams are copied and `--format original`.
 
 </details>
 
@@ -440,7 +452,7 @@ npm run build
 bun run build:binary
 ```
 
-Managed binary versions and checksums live in `src/utils/tool-assets.json`. When updating them, verify upstream release checksums and smoke-test executable startup on each supported platform. Linux x64 FFmpeg pins use the last BtbN build of a month, retained upstream for two years; refresh those pins before they expire and test HLS downloads, not just startup. Linux Whisper archive pins and required library lists are in the same manifest; Windows retains its separate tested release. macOS uses compatible Homebrew versions. Model pins live in `src/utils/deps.ts`. Validate real transcription and JSON output when updating Whisper, not just executable startup.
+Managed binary versions and checksums live in `src/utils/tool-assets.json`. When updating them, verify upstream release checksums and smoke-test executable startup on each supported platform. FFmpeg pins must not be built with `--enable-nonfree` (check the configure line with `ffmpeg -buildconf`, or `strings` where the binary cannot run) and need libx264, libmp3lame and zscale. The `ffmpeg-static` b6.1.1 macOS hashes stay in the manifest only so Linux arm64 and Windows receipts remain valid; macOS uses the `darwin` entry. Linux x64 FFmpeg pins use the last BtbN build of a month, retained upstream for two years; refresh those pins before they expire and test HLS downloads, not just startup. Linux Whisper archive pins and required library lists are in the same manifest; Windows retains its separate tested release. macOS uses compatible Homebrew versions. Model pins live in `src/utils/deps.ts`. Validate real transcription and JSON output when updating Whisper, not just executable startup.
 
 ## License
 

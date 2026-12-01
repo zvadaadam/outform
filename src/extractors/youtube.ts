@@ -26,7 +26,7 @@ function ytDlpCommand(args: string[], audio = false): string[] {
     "--no-js-runtimes",
     "--js-runtimes",
     `deno:${toolPath("deno")}`,
-    ...(audio ? ["--ffmpeg-location", dirname(toolPath("ffmpeg"))] : []),
+    ...(audio ? ["--ffmpeg-location", toolPath("ffmpeg")] : []),
     ...args,
   ];
 }

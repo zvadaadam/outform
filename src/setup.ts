@@ -15,6 +15,7 @@ import {
   toolPath,
   waitForResult,
   managedToolTarget,
+  providedFfmpeg,
   recordManagedTool,
   verifyWhisperExecutable,
 } from "./utils/process";
@@ -177,6 +178,33 @@ const SETUP_CONFIGS: Record<SetupTarget, SetupConfig> = {
     command: "ffmpeg",
     purpose: "Enable audio conversion and probing",
     async resolveSteps() {
+      const provided = providedFfmpeg();
+      if (provided) {
+        // The caller owns these executables; never download a replacement.
+        for (const command of ["ffmpeg", "ffprobe"] as const)
+          if (!(await hasCommand(provided[command])))
+            throw new Error(
+              `OUTFORM_${command.toUpperCase()} points to ${provided[command]}, which is not an executable file`,
+            );
+        return [];
+      }
+      if (process.platform === "darwin") {
+        // Static GPL builds without nonfree parts; ffmpeg-static's arm64 build is not redistributable.
+        if ((await hasCommand("ffmpeg")) && (await hasCommand("ffprobe"))) return [];
+        const release = assets.ffmpeg.darwin;
+        const build = (release.builds as Record<string, { path: string; sha256: Record<string, string> }>)[
+          process.arch
+        ];
+        if (!build) return null;
+        return (["ffmpeg", "ffprobe"] as const).map((command) => ({
+          kind: "zip" as const,
+          url: `${release.baseUrl}${build.path}${command}.zip`,
+          sha256: build.sha256[`${command}.zip`]!,
+          destination: dirname(toolPath(command)),
+          label: `${command} ${release.version}`,
+          files: [command],
+        }));
+      }
       if (process.platform === "linux" && process.arch === "x64") {
         if ((await hasCommand("ffmpeg")) && (await hasCommand("ffprobe"))) return [];
         if (isMusl() || !(await hasCommand("tar")) || !(await hasCommand("xz"))) return null;
@@ -526,11 +554,14 @@ export async function installTargets(targets: SetupTarget[] = EXTRACTION_TARGETS
         throw new Error(`Automatic install is unavailable on this machine. ${plan.manualHints.join(" | ")}`);
       for (const step of plan.steps) await runSetupStep(step);
       await verifyTool(target);
+      const provided = target === "ffmpeg" && providedFfmpeg() !== null;
       const managedTarget = managedToolTarget(config.command);
-      if (managedTarget) await recordManagedTool(managedTarget);
+      if (managedTarget && !provided) await recordManagedTool(managedTarget);
       if (!(await directPlan(target)).installed) throw new Error("Setup finished but required files are still missing");
       results.push({ target, status: "ready" });
-      logSuccess(`${config.name} is ${plan.installed ? "already installed" : "installed"} and ready.`);
+      logSuccess(
+        `${config.name} is ${provided ? "provided by OUTFORM_FFMPEG and OUTFORM_FFPROBE" : plan.installed ? "already installed" : "installed"} and ready.`,
+      );
     } catch (error) {
       const issue = setupFailedIssue({
         target,

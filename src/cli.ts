@@ -78,6 +78,7 @@ Media downloads:
   Spotify public podcast audio also works; no music or preview downloads.
   Saves media and metadata.json under ./outform-downloads, or --output <directory>.
   MP4/MP3 exports require ffmpeg/ffprobe; run outform install ffmpeg. Ctrl-C removes temporary files.
+  To use your own FFmpeg, set OUTFORM_FFMPEG and OUTFORM_FFPROBE to absolute paths; install then downloads none.
   Use --format original to preserve source formats, including tool-free Spotify originals.
   Each post gets its own folder. Restricted, removed, or rate-limited posts may be unavailable.
 
@@ -129,6 +130,7 @@ Compatible MP4/MP3 files are preserved. Other media is repackaged or converted;
 encoding can take time and slightly change quality. Original mode avoids encoding.
 Silent videos remain silent. Audio-only export requires an audio track.
 Use outform install youtube ffmpeg to prepare downloads without Whisper.
+Set OUTFORM_FFMPEG and OUTFORM_FFPROBE (absolute paths, both or neither) to use your own FFmpeg.
 Spotify originals and image-only posts do not need FFmpeg.
 Restricted, removed or rate-limited posts may be unavailable.
 Ctrl-C cancels work and removes temporary files; completed files remain.

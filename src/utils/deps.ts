@@ -1,5 +1,12 @@
 import { log } from "./log";
-import { hasManagedTool, managedToolTarget, fileSha256, toolEnvironment, toolsDirectory } from "./process";
+import {
+  hasManagedTool,
+  managedToolTarget,
+  fileSha256,
+  providedFfmpeg,
+  toolEnvironment,
+  toolsDirectory,
+} from "./process";
 import { access, constants, stat } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join } from "node:path";
 
@@ -79,6 +86,8 @@ interface EnvVar {
 
 export interface ToolStatus extends Dependency {
   found: boolean;
+  /** Executables supplied through OUTFORM_FFMPEG and OUTFORM_FFPROBE. */
+  provided?: { ffmpeg: string; ffprobe: string };
 }
 
 export interface EnvStatus extends EnvVar {
@@ -185,6 +194,16 @@ const ENV_VARS: EnvVar[] = [
 ];
 
 export async function hasCommand(cmd: string): Promise<boolean> {
+  if (managedToolTarget(cmd) === "ffmpeg") {
+    let provided: ReturnType<typeof providedFfmpeg>;
+    try {
+      provided = providedFfmpeg();
+    } catch {
+      // Misconfiguration is reported by doctor, setup, and media exports.
+      return false;
+    }
+    if (provided) return hasCommand(provided[cmd.replace(/\.exe$/i, "") as "ffmpeg" | "ffprobe"]);
+  }
   if (managedToolTarget(cmd)) return hasManagedTool(cmd);
   const pathValue = Object.entries(toolEnvironment()).find(([key]) => key.toLowerCase() === "path")?.[1];
   const pathEntries = isAbsolute(cmd) ? [""] : (pathValue ?? "").split(delimiter);
@@ -232,13 +251,21 @@ export async function findWhisperModel(): Promise<string | null> {
 }
 
 export async function probeEnvironment(): Promise<DoctorReport> {
+  let provided: ReturnType<typeof providedFfmpeg> = null;
+  let ffmpegSetting: string | null = null;
+  try {
+    provided = providedFfmpeg();
+  } catch (error) {
+    ffmpegSetting = error instanceof Error ? error.message : String(error);
+  }
   const tools = await Promise.all(
-    buildTools().map(async (dep) => {
+    buildTools().map(async (dep): Promise<ToolStatus> => {
       const commands = [dep.command, ...(dep.altCommands ?? [])];
       const results = await Promise.all(commands.map((command) => hasCommand(command)));
       return {
         ...dep,
         found: results.some(Boolean),
+        ...(dep.id === "ffmpeg" && provided ? { provided } : {}),
       };
     }),
   );
@@ -314,6 +341,7 @@ export async function probeEnvironment(): Promise<DoctorReport> {
         };
 
   const recommendedActions: string[] = [];
+  if (ffmpegSetting) recommendedActions.push(ffmpegSetting);
   if (!youtube.available || !transcription.available) {
     recommendedActions.push("outform install  # prepare all extraction capabilities");
   }
@@ -360,10 +388,9 @@ export function formatDoctorReport(report: DoctorReport): string {
   lines.push(`  ${"Status".padEnd(statusWidth)} ${"Name".padEnd(14)} ${"Purpose".padEnd(28)} Install`);
   lines.push(`  ${"─".repeat(statusWidth)} ${"─".repeat(14)} ${"─".repeat(28)} ${"─".repeat(36)}`);
   for (const tool of report.tools) {
-    const status = tool.found ? "✓ found" : "✗ missing";
-    lines.push(
-      `  ${status.padEnd(statusWidth)} ${tool.name.padEnd(14)} ${tool.purpose.padEnd(28)} ${tool.installHint}`,
-    );
+    const status = tool.found ? (tool.provided ? "✓ provided" : "✓ found") : "✗ missing";
+    const source = tool.provided ? `${tool.provided.ffmpeg}, ${tool.provided.ffprobe}` : tool.installHint;
+    lines.push(`  ${status.padEnd(statusWidth)} ${tool.name.padEnd(14)} ${tool.purpose.padEnd(28)} ${source}`);
   }
 
   lines.push("");

@@ -3,8 +3,8 @@ import { pipeline } from "node:stream/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { spawn, waitForResult } from "../../utils/process";
-import { mediaError } from "../../errors";
+import { spawn, toolPath, waitForResult } from "../../utils/process";
+import { OutformError, mediaError } from "../../errors";
 import { logProgress, type ExtractLogger } from "../../utils/log";
 import { record, records, text, number, type MediaFileInfo, type MediaSaveOptions } from "./metadata";
 
@@ -14,6 +14,45 @@ const LOCAL_INPUT = [
   "-format_whitelist",
   "mov,matroska,webm,mp3,ogg,flac,wav,aac,avi,flv,mpeg,mpegts,asf,aiff",
 ];
+
+const ffmpegLists = new Map<string, Promise<Set<string>>>();
+
+/** Names printed by `ffmpeg -encoders` or `ffmpeg -filters` for the FFmpeg in use, read once per process. */
+function ffmpegList(list: "encoders" | "filters", signal: AbortSignal): Promise<Set<string>> {
+  const key = `${toolPath("ffmpeg")}\n${list}`;
+  let names = ffmpegLists.get(key);
+  if (!names) {
+    names = waitForResult(spawn(["ffmpeg", "-hide_banner", `-${list}`], { signal })).then(({ stdout, exitCode }) => {
+      if (exitCode !== 0) throw new Error(`FFmpeg could not list its ${list}.`);
+      // Rows start with a capability flag column (2 characters for FFmpeg 9 filters), then the name.
+      return new Set(stdout.split("\n").flatMap((line) => line.match(/^\s*[A-Z.|]{2,6}\s+(\S+)/)?.[1] ?? []));
+    });
+    ffmpegLists.set(key, names);
+    names.catch(() => ffmpegLists.delete(key));
+  }
+  return names;
+}
+
+/** Fail an export with the missing encoder or filter named, instead of a generic FFmpeg failure. */
+async function requireFfmpeg(
+  kind: "encoder" | "filter",
+  names: string[],
+  purpose: string,
+  source: string,
+  signal: AbortSignal,
+) {
+  const available = await ffmpegList(kind === "encoder" ? "encoders" : "filters", signal);
+  const missing = names.find((name) => !available.has(name));
+  if (missing)
+    throw new OutformError({
+      code: "MISSING_DEPENDENCY",
+      capability: "media",
+      urlType: "media",
+      url: source,
+      dependency: missing,
+      message: `This FFmpeg (${toolPath("ffmpeg")}) has no ${missing} ${kind}, which ${purpose} needs. Other exports still work; use an FFmpeg build that includes ${missing}.`,
+    });
+}
 
 async function run(command: string, args: string[], source: string, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -186,7 +225,8 @@ export async function convertMediaAudio(
   const output = join(directory, "audio.mp3");
   if (original.contentType === "audio/mpeg" && original.kind === "audio") {
     await pipeline(createReadStream(file), createWriteStream(output, { flags: "wx" }), { signal });
-  } else
+  } else {
+    await requireFfmpeg("encoder", ["libmp3lame"], "MP3 export", source, signal);
     await run(
       "ffmpeg",
       [
@@ -216,6 +256,7 @@ export async function convertMediaAudio(
       source,
       signal,
     );
+  }
   const artifact = await verifyMediaFile(output, "audio", source, { ...options, verification: "decode" }, signal, true);
   const expectedDuration = original.audioDuration ?? (original.kind === "audio" ? original.duration : null);
   if (
@@ -246,6 +287,9 @@ export async function convertMediaVideo(
   if (original.contentType === "video/mp4" && copyVideo && copyAudio && extname(file).toLowerCase() === ".mp4") {
     return { file, original, artifact: await verifyMediaFile(file, "video", source, options, signal, true) };
   }
+  if (!copyVideo) await requireFfmpeg("encoder", ["libx264"], "MP4 video encoding", source, signal);
+  if (original.hdr) await requireFfmpeg("filter", ["zscale", "tonemap"], "HDR-to-SDR tone-mapping", source, signal);
+  if (!copyAudio) await requireFfmpeg("encoder", ["aac"], "MP4 audio encoding", source, signal);
   logProgress(
     copyVideo && copyAudio ? "Repackaging video as MP4..." : "Converting video to MP4 (this can take time)...",
     logger,

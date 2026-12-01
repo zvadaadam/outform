@@ -1,5 +1,5 @@
 import { writeFile, readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { spawn, toolPath, waitForResult } from "../../utils/process";
 import type { MediaPlatform } from "../../utils/url";
 import { mediaError, mediaSourceFailure, type OutformIssue } from "../../errors";
@@ -258,8 +258,9 @@ export async function downloadYtDlpMedia(
       "1",
       // A stalled early fragment must not accumulate later fragments beyond a configured byte limit.
       ...(options.maxBytes === undefined ? ["--concurrent-fragments", "4"] : []),
+      // An executable path, so a caller-provided FFmpeg is used; yt-dlp looks for ffprobe beside it.
       "--ffmpeg-location",
-      dirname(toolPath("ffmpeg")),
+      toolPath("ffmpeg"),
       "--merge-output-format",
       "mp4/mkv",
       "-o",

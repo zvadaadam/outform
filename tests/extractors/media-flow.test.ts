@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { createManagedTools } from "../fixtures/tools";
 
 const roots: string[] = [];
@@ -409,5 +409,115 @@ describe("social CLI and API downloads", () => {
       expect(result.data.code).toBe("INVALID_OPTIONS");
     }
     expect(await readdir(f.tools.root)).not.toContain("calls");
+  });
+});
+
+describe("caller-provided FFmpeg", () => {
+  const segmented = [
+    {
+      id: "video",
+      formats: [{ url: "https://cdn.example/video.m3u8", protocol: "m3u8_native", vcodec: "h264", acodec: "aac" }],
+    },
+  ];
+  // Like a build with x264 but without LAME or zimg: it lists no libmp3lame encoder and no zscale filter.
+  const limitedFfmpeg = `#!/bin/sh
+case "$*" in
+  *-encoders*) printf ' V....D libx264              libx264 H.264\\n A....D aac                  AAC\\n' ;;
+  *-filters*) printf ' .S tonemap           V->V       Conversion to/from different dynamic ranges.\\n' ;;
+  *) echo "unexpected ffmpeg run: $*" >&2; exit 1 ;;
+esac
+`;
+  async function providedTools(root: string, probe: unknown) {
+    const tools = {
+      OUTFORM_FFMPEG: join(root, "app", "bin", "ffmpeg"),
+      OUTFORM_FFPROBE: join(root, "app", "bin", "ffprobe"),
+    };
+    await mkdir(dirname(tools.OUTFORM_FFMPEG), { recursive: true });
+    await writeFile(tools.OUTFORM_FFMPEG, limitedFfmpeg, { mode: 0o755 });
+    await writeFile(join(root, "probe.json"), JSON.stringify(probe));
+    await writeFile(tools.OUTFORM_FFPROBE, `#!/bin/sh\n/bin/cat ${JSON.stringify(join(root, "probe.json"))}\n`, {
+      mode: 0o755,
+    });
+    return tools;
+  }
+  const mp4 = (video: Record<string, unknown>) => ({
+    streams: [
+      { index: 0, codec_type: "video", width: 64, height: 64, duration: "2.0", ...video },
+      { index: 1, codec_type: "audio", codec_name: "aac", duration: "2.0" },
+    ],
+    format: { format_name: "mov,mp4,m4a,3gp,3g2,mj2", duration: "2.0" },
+  });
+
+  test("replaces managed FFmpeg everywhere, including yt-dlp's --ffmpeg-location", async () => {
+    const f = await fixture(segmented);
+    const args = ["src/bin.ts", "download", source, "--output", f.output, "--json"];
+    const managed = await f.run(args);
+    expect(managed.data.issues[0]).toMatchObject({ code: "MISSING_DEPENDENCY", dependency: "ffmpeg" });
+    const tools = await providedTools(f.tools.root, {});
+    const provided = await f.run(args, tools);
+    // Dependency checks pass; the fixture downloader then stops at a missing fragment.
+    expect(provided.data.issues[0].code).toBe("DOWNLOAD_FAILED");
+    expect(await readFile(f.calls, "utf8")).toContain(`--ffmpeg-location ${tools.OUTFORM_FFMPEG} `);
+  });
+
+  test.each([
+    [{ OUTFORM_FFMPEG: "/opt/app/ffmpeg" }, "OUTFORM_FFMPEG is set without OUTFORM_FFPROBE"],
+    [{ OUTFORM_FFPROBE: "/opt/app/ffprobe" }, "OUTFORM_FFPROBE is set without OUTFORM_FFMPEG"],
+  ])("refuses %j before creating output", async (variables, message) => {
+    const f = await fixture(segmented);
+    const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"], variables);
+    expect(result.exit).toBe(1);
+    expect(result.data.issues[0].code).toBe("INVALID_OPTIONS");
+    expect(result.data.issues[0].message).toContain(message);
+    expect(await readdir(f.tools.root)).not.toContain("downloads");
+  });
+
+  test("names a provided path that is not executable", async () => {
+    const f = await fixture(segmented);
+    const missing = {
+      OUTFORM_FFMPEG: join(f.tools.root, "none", "ffmpeg"),
+      OUTFORM_FFPROBE: join(f.tools.root, "none", "ffprobe"),
+    };
+    const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"], missing);
+    expect(result.data.issues[0]).toMatchObject({ code: "MISSING_DEPENDENCY", dependency: "ffmpeg" });
+    expect(result.data.issues[0].message).toBe(
+      `OUTFORM_FFMPEG points to ${missing.OUTFORM_FFMPEG}, which is not an executable file.`,
+    );
+    expect(result.data.issues[0].setupCommand).toBeUndefined();
+  });
+
+  test("an MP3 export without libmp3lame fails with a structured issue naming the encoder", async () => {
+    const f = await fixture([]);
+    const tools = await providedTools(f.tools.root, mp4({ codec_name: "h264", pix_fmt: "yuv420p" }));
+    const input = join(f.tools.root, "clip.mp4");
+    await writeFile(input, Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(32)]));
+    const result = await f.run(["src/bin.ts", "audio", input, "--output", f.output, "--json"], tools);
+    expect(result.exit).toBe(1);
+    expect(result.data.media[0].file).toBeNull();
+    expect(result.data.issues[0]).toMatchObject({ code: "MISSING_DEPENDENCY", dependency: "libmp3lame" });
+    expect(result.data.issues[0].message).toContain(
+      `This FFmpeg (${tools.OUTFORM_FFMPEG}) has no libmp3lame encoder, which MP3 export needs.`,
+    );
+  });
+
+  test("HDR tone-mapping without zscale fails by name while compatible MP4 export keeps working", async () => {
+    const f = await fixture([]);
+    const input = join(f.tools.root, "clip.mp4");
+    await writeFile(input, Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(32)]));
+    const convert = (probe: unknown) =>
+      providedTools(f.tools.root, probe).then((tools) =>
+        f.run(
+          [
+            "-e",
+            `import {convertMediaVideo} from './src/extractors/media/files.ts'; try { const r = await convertMediaVideo(${JSON.stringify(input)}, ${JSON.stringify(f.tools.root)}, 'fixture', {}, AbortSignal.timeout(5000), {}); console.log(JSON.stringify({contentType: r.artifact.contentType, file: r.file})); } catch (error) { console.log(JSON.stringify({issue: error.issue})); }`,
+          ],
+          tools,
+        ),
+      );
+    const hdr = await convert(mp4({ codec_name: "hevc", pix_fmt: "yuv420p10le", color_transfer: "smpte2084" }));
+    expect(hdr.data.issue).toMatchObject({ code: "MISSING_DEPENDENCY", dependency: "zscale" });
+    expect(hdr.data.issue.message).toContain("has no zscale filter, which HDR-to-SDR tone-mapping needs");
+    const sdr = await convert(mp4({ codec_name: "h264", pix_fmt: "yuv420p" }));
+    expect(sdr.data).toEqual({ contentType: "video/mp4", file: input });
   });
 });

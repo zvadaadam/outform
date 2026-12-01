@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { hasCommand } from "../utils/deps";
+import { providedFfmpeg } from "../utils/process";
 import { mediaPlatform, type MediaPlatform } from "../utils/url";
 import { logProgress, silentLogger, type ExtractLogger } from "../utils/log";
 import { OutformError, mediaError, missingDependencyIssue, invalidOptionsIssue } from "../errors";
@@ -195,6 +196,8 @@ async function saveMedia(
   if (options.maxItems !== undefined && result.media.length > options.maxItems)
     throw mediaError(`This post exceeds the ${options.maxItems}-item limit.`, url, "LIMIT_EXCEEDED");
   const nativeFiles = result.media.some((asset) => asset.kind !== "image");
+  // Throws for a half-set or relative OUTFORM_FFMPEG/OUTFORM_FFPROBE before any file is created.
+  const provided = nativeFiles ? providedFfmpeg() : null;
   const exporting = nativeFiles && options.format !== "original";
   const needsFfmpeg =
     exporting ||
@@ -210,17 +213,21 @@ async function saveMedia(
         ? "ffprobe"
         : null;
   if (missing) {
-    throw new OutformError(
-      missingDependencyIssue({
-        capability: "media",
-        dependency: missing,
-        setupTarget: "ffmpeg",
-        installHints: ["outform install ffmpeg"],
-        message: `${missing} is required for this export. Run \`outform install ffmpeg\` and retry.`,
-        url,
-        urlType: "media",
-      }),
-    );
+    const variable = `OUTFORM_${missing.toUpperCase()}`;
+    const issue = missingDependencyIssue({
+      capability: "media",
+      dependency: missing,
+      setupTarget: "ffmpeg",
+      installHints: provided ? [`Set ${variable} to an executable ${missing} file`] : ["outform install ffmpeg"],
+      message: provided
+        ? `${variable} points to ${provided[missing]}, which is not an executable file.`
+        : `${missing} is required for this export. Run \`outform install ffmpeg\` and retry.`,
+      url,
+      urlType: "media",
+    });
+    // outform install never replaces caller-provided executables.
+    if (provided) delete issue.setupCommand;
+    throw new OutformError(issue);
   }
   await mkdir(resolve(directory), { recursive: true });
   const safeId = result.id.replace(/[^\w-]/g, "_").slice(0, 80) || "post";
