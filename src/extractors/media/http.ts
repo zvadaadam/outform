@@ -52,9 +52,11 @@ const SHARE_HEADERS = {
  * Follow a share link's redirects (public addresses only, a few hops) to the first address that names a post, or a page
  * that needs a login, and return that address without requesting it: the post's own page may refuse anonymous visits
  * even though its address is all outform needs. A link that ends anywhere else returns the last page it reached.
+ * The address comes back without its query or fragment: Instagram's `igsh` there identifies who shared the post.
  */
 export async function resolveShareLink(link: string, signal?: AbortSignal): Promise<string> {
   let url = new URL(link);
+  const bare = () => `${url.origin}${url.pathname}`;
   for (let hop = 0; hop < 5; hop++) {
     let response: Response;
     try {
@@ -74,12 +76,12 @@ export async function resolveShareLink(link: string, signal?: AbortSignal): Prom
     const location = response.headers.get("location");
     if (!location) {
       if (!response.ok) throw mediaSourceFailure(`HTTP ${response.status}`, link);
-      return url.href;
+      return bare();
     }
     url = new URL(location, url);
-    if ((mediaPlatform(url.href) && !shareLinkPlatform(url.href)) || loginOnlyLink(url.href)) return url.href;
+    if ((mediaPlatform(url.href) && !shareLinkPlatform(url.href)) || loginOnlyLink(url.href)) return bare();
   }
-  return url.href;
+  return bare();
 }
 
 export async function downloadHttpMedia(

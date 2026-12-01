@@ -438,19 +438,22 @@ describe("share links", () => {
     ["https://www.instagram.com/share/_a7bsO89b", "https://www.instagram.com/p/DEff-OiJg6-/?igsh=QkFKVzVET2lpbw%3D%3D"],
     [
       "https://www.reddit.com/r/Volumeeating/s/rbpk7NYWv0",
-      "https://www.reddit.com/r/Volumeeating/comments/10b6ze7/crispy_oilfree_eggplant_with_greek_yogurt_herb/",
+      "https://www.reddit.com/r/Volumeeating/comments/10b6ze7/crispy_oilfree_eggplant_with_greek_yogurt_herb/?share_id=_6QLCJ8K87qiXrkd-MkbN&utm_source=share#top",
     ],
-  ])("follows %s to the post it names", async (link, post) => {
+  ])("follows %s to the post it names", async (link, location) => {
+    // The query and fragment can identify who shared the post, so they are neither used nor recorded.
+    const post = location.replace(/[?#].*$/, "");
     const server = Bun.serve({ port: 0, fetch: () => new Response(png, { headers: { "Content-Type": "image/png" } }) });
     try {
       const f = await fixture([{ ...photo("one", server.url.href), outform_image: true }]);
       const shares = join(f.tools.root, "share-calls");
       const result = await f.run(["src/bin.ts", "download", link, "--output", f.output, "--json"], {
-        OUTFORM_TEST_SHARES: JSON.stringify({ [link]: post }),
+        OUTFORM_TEST_SHARES: JSON.stringify({ [link]: location }),
         OUTFORM_TEST_SHARE_CALLS: shares,
       });
       expect(result.exit).toBe(0);
       expect(result.data.source).toBe(post);
+      expect(JSON.parse(await readFile(join(result.data.directory, "metadata.json"), "utf8")).source).toBe(post);
       expect(result.stderr).toContain("Opening share link...");
       expect(await readFile(f.calls, "utf8")).toContain(`-- ${post}\n`);
       // One request, for the share link with browser navigation headers (Instagram serves an error page to others);
@@ -486,7 +489,10 @@ describe("share links", () => {
     });
     expect(result.exit).toBe(1);
     expect(result.data.issues[0].code).toBe("MEDIA_UNAVAILABLE");
-    expect(result.data.issues[0].message).toContain(`The share link led to ${final}, not to a post outform can save.`);
+    const reached = final.replace(/[?#].*$/, "");
+    expect(result.data.issues[0].message).toContain(
+      `The share link led to ${reached}, not to a post outform can save.`,
+    );
     expect(await Bun.file(f.calls).exists()).toBe(false);
   });
 
