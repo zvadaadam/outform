@@ -259,8 +259,9 @@ async function saveMedia(
       options.signal.throwIfAborted();
       checkDuration(asset.duration, options, url);
       const step = `${result.platform === "local" ? "Converting" : "Downloading"} ${asset.kind} ${asset.index}/${lastIndex}...`;
-      logProgress(step, logger);
-      const progress = progressReporter(step, logger);
+      const position = { item: asset.index, items: lastIndex };
+      logProgress(step, logger, position);
+      const progress = progressReporter(step, position, logger);
       const transfer = transfers.get(asset.index);
       if (!transfer) throw new Error("No download instructions were returned for this item.");
       let file: string;

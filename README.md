@@ -184,7 +184,7 @@ A hosted service can run `convertAudio` in its processing container against its 
   → Repackaging video as MP4...
 ```
 
-A program can match `^  → Downloading (video|audio|image) (\d+)/(\d+)\.\.\.(?: (\d+)%)?$` (two spaces and U+2192 before the step): the item number, the item count, and an optional whole percent from 1 to 100 that never decreases for an item. The percent covers the whole item, including a separate audio track, which is weighted by size when the site reports sizes. It comes from yt-dlp's own progress or, for direct downloads, from the response length. A fast transfer, or one whose length is unknown, may print no percent. Later steps such as repackaging, converting or preparing MP3 have no percent. The JS API passes the same messages, without the arrow, to `logger.progress`.
+A program can match `^  → Downloading (video|audio|image) (\d+)/(\d+)\.\.\.(?: (\d+)%)?$` (two spaces and U+2192 before the step): the item number, the item count, and an optional whole percent from 1 to 100 that never decreases for an item. The percent covers the whole item, including a separate audio track, which is weighted by size when the site reports sizes. It comes from yt-dlp's own progress or, for direct downloads, from the response length. A fast transfer, or one whose length is unknown, may print no percent. Later steps such as repackaging, converting or preparing MP3 have no percent. The JS API passes the same messages, without the arrow, to `logger.progress`, with the numbers as data in a second argument: `{ item, items, percent }`, without `percent` on the line that starts an item.
 
 ## Optional chapters
 

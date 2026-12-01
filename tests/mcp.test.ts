@@ -429,12 +429,46 @@ describe("outform mcp", () => {
     } finally {
       clock.mockRestore();
     }
-    expect(updates.map((update) => update.progress)).toEqual([0, 12, 25, 37, 50, 62, 75, 87, 100]);
+    // Reading the post and each item's start are one above the last value; the last item's 100% shows as 99.
+    expect(updates.map((update) => update.progress)).toEqual([0, 1, 12, 25, 37, 50, 51, 62, 75, 87, 99]);
     expect(updates.every((update) => update.total === 100)).toBe(true);
-    expect(updates[1]!.message).toBe("Downloading video 1/2... 25%");
+    expect(updates.slice(0, 3).map((update) => update.message)).toEqual([
+      "Reading public instagram media...",
+      "Downloading video 1/2...",
+      "Downloading video 1/2... 25%",
+    ]);
+    expect(updates.at(-1)!.message).toBe("Downloading video 2/2... 100%");
   });
 
-  test("progress comes at most once a second", async () => {
+  test("a step without a percent after the last item still reaches the host, one above the last value", async () => {
+    // MP3 export prepares the audio after the download; the stand-in FFmpeg then refuses, which this test ignores.
+    await postWithVideos(["one"]);
+    const directory = await folder("steps");
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => (now += 1000));
+    const updates: { progress: number; message?: string }[] = [];
+    try {
+      await withClient("legacy", (client) =>
+        client.callTool(
+          { name: "outform_download", arguments: { url: post, directory, audio: true } },
+          { onprogress: (update) => updates.push(update) },
+        ),
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    expect(updates.map((update) => [update.progress, update.message])).toEqual([
+      [0, "Reading public instagram media..."],
+      [1, "Downloading video 1/1..."],
+      [25, "Downloading video 1/1... 25%"],
+      [50, "Downloading video 1/1... 50%"],
+      [75, "Downloading video 1/1... 75%"],
+      [99, "Downloading video 1/1... 100%"],
+      [100, "Preparing MP3 audio..."],
+    ]);
+  });
+
+  test("percent lines come at the reporter's pace, at most once a second", async () => {
     await postWithVideos(["one", "two"]);
     const directory = await folder("pace");
     // A clock that stands still: every report after the first comes within the same second.
@@ -451,8 +485,8 @@ describe("outform mcp", () => {
     } finally {
       clock.mockRestore();
     }
-    // The second item's start (50) is held back as well as every percent line.
-    expect(updates).toEqual([0]);
+    // With the clock stopped the reporter sends no percent line, so only the steps come through.
+    expect(updates).toEqual([0, 1, 50]);
   });
 
   test.each(eras)(

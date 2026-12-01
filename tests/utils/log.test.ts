@@ -4,8 +4,9 @@ import { progressReporter } from "../../src/utils/log";
 describe("download progress lines", () => {
   test("come at most once a second, in whole percent that never decreases", () => {
     let now = 0;
-    const lines: string[] = [];
-    const report = progressReporter("Downloading video 1/1...", { progress: (line) => lines.push(line) }, () => now);
+    const lines: [string, unknown][] = [];
+    const logger = { progress: (line: string, position: unknown) => lines.push([line, position]) };
+    const report = progressReporter("Downloading video 2/3...", { item: 2, items: 3 }, logger, () => now);
     report(0.2); // too soon after the step started
     now = 999;
     report(0.3);
@@ -19,10 +20,11 @@ describe("download progress lines", () => {
     report(0.61);
     now = 4000;
     report(1.2);
+    // Each line carries its position as data.
     expect(lines).toEqual([
-      "Downloading video 1/1... 35%",
-      "Downloading video 1/1... 61%",
-      "Downloading video 1/1... 100%",
+      ["Downloading video 2/3... 35%", { item: 2, items: 3, percent: 35 }],
+      ["Downloading video 2/3... 61%", { item: 2, items: 3, percent: 61 }],
+      ["Downloading video 2/3... 100%", { item: 2, items: 3, percent: 100 }],
     ]);
   });
 });

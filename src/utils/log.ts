@@ -1,6 +1,15 @@
+/** Where a download is, as data beside its progress line: item `item` of `items`, and how much of that item is done. */
+export interface ProgressPosition {
+  item: number;
+  items: number;
+  /** Whole percent, 1–100; absent on the line that starts the item. */
+  percent?: number;
+}
+
 export interface ExtractLogger {
   log?(message: string): void;
-  progress?(message: string): void;
+  /** A step of the work. A download's lines also carry their position. */
+  progress?(message: string, position?: ProgressPosition): void;
   error?(message: string): void;
   success?(message: string): void;
   raw?(chunk: string): void;
@@ -54,8 +63,9 @@ export function log(message: string, logger?: ExtractLogger): void {
   emit(logger, "log", (value) => stderrLogger.log?.(value), message);
 }
 
-export function logProgress(message: string, logger?: ExtractLogger): void {
-  emit(logger, "progress", (value) => stderrLogger.progress?.(value), message);
+export function logProgress(message: string, logger?: ExtractLogger, position?: ProgressPosition): void {
+  if (logger) logger.progress?.(message, position);
+  else stderrLogger.progress?.(message);
 }
 
 export function logError(message: string, logger?: ExtractLogger): void {
@@ -67,11 +77,12 @@ export function logSuccess(message: string, logger?: ExtractLogger): void {
 }
 
 /**
- * Report a step's completion as "<step> 37%" progress lines, like `outform install`.
+ * Report an item's download as "<step> 37%" progress lines, like `outform install`, each with its position.
  * Lines come at most once a second and the percent never decreases.
  */
 export function progressReporter(
   step: string,
+  position: { item: number; items: number },
   logger?: ExtractLogger,
   now: () => number = Date.now,
 ): (fraction: number) => void {
@@ -83,6 +94,6 @@ export function progressReporter(
     if (percent <= shown || time - last < 1000) return;
     shown = percent;
     last = time;
-    logProgress(`${step} ${percent}%`, logger);
+    logProgress(`${step} ${percent}%`, logger, { ...position, percent });
   };
 }

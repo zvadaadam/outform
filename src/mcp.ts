@@ -126,27 +126,26 @@ function page(text: string, offset: number) {
 }
 
 /**
- * Logs to stderr and, when the caller sent a progress token, reports a download's progress from its progress lines
- * ("Downloading video 2/3... 40%"): across the post's items, out of 100, increasing, at most about once a second.
+ * Logs to stderr and, when the caller sent a progress token, sends each progress line as a notification out of 100
+ * that only increases, at the pace the reporter sends percent lines (at most once a second). A percent counts across
+ * the post's items, stopping at 99 so that a step after the last item still has a value; a line without one (reading
+ * the post, an item's start, a conversion) is one above the last value sent, or the item's start if that is higher.
  */
 function downloadLogger(context: ServerContext): ExtractLogger {
   const stderr = createStderrLogger();
   const progressToken = context.mcpReq._meta?.progressToken;
   if (progressToken === undefined) return stderr;
   let sent = -1;
-  let last = 0;
   return {
     ...stderr,
-    progress(message) {
+    progress(message, position) {
       stderr.progress?.(message);
-      const line = /^Downloading \w+ (\d+)\/(\d+)\.\.\.(?: (\d+)%)?$/.exec(message);
-      if (!line) return;
-      const [item, items, percent] = [Number(line[1]), Number(line[2]), Number(line[3] ?? 0)];
-      const progress = Math.floor(((item - 1 + percent / 100) / items) * 100);
-      const now = Date.now();
-      if (progress <= sent || now - last < 1000) return;
+      const progress =
+        position?.percent === undefined
+          ? Math.max(sent + 1, position ? Math.floor(((position.item - 1) / position.items) * 100) : 0)
+          : Math.min(99, Math.floor(((position.item - 1 + position.percent / 100) / position.items) * 100));
+      if (progress <= sent || progress > 100) return;
       sent = progress;
-      last = now;
       context.mcpReq
         .notify({ method: "notifications/progress", params: { progressToken, progress, total: 100, message } })
         .catch(() => undefined);
