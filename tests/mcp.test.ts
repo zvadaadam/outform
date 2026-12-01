@@ -56,8 +56,16 @@ async function connect(era: Era = "legacy") {
     { versionNegotiation: { mode: era === "legacy" ? "legacy" : { pin: era } } },
   );
   await client.connect(clientSide);
+  // Every message the client receives, as sent.
+  const received: { method?: string }[] = [];
+  const deliver = clientSide.onmessage;
+  clientSide.onmessage = (message, extra) => {
+    received.push(message as { method?: string });
+    deliver?.(message, extra);
+  };
   return {
     client,
+    received,
     async close() {
       await client.close();
       await served.close();
@@ -65,10 +73,13 @@ async function connect(era: Era = "legacy") {
   };
 }
 
-async function withClient<T>(era: Era, use: (client: Client) => Promise<T>): Promise<T> {
-  const { client, close } = await connect(era);
+async function withClient<T>(
+  era: Era,
+  use: (client: Client, received: { method?: string }[]) => Promise<T>,
+): Promise<T> {
+  const { client, received, close } = await connect(era);
   try {
-    return await use(client);
+    return await use(client, received);
   } finally {
     await close();
   }
@@ -372,6 +383,44 @@ describe("outform mcp", () => {
     });
   });
 
+  test("a cancelled extraction stops, with every process it started", async () => {
+    // A yt-dlp stand-in that waits on its first call, with a background child that writes after 2 s unless its
+    // process group is stopped.
+    const tools = await createManagedTools(["yt-dlp", "deno"], {
+      "yt-dlp": `#!/bin/sh
+(/bin/sleep 2; printf orphan > "$OUTFORM_TEST_ORPHAN") &
+printf ready > "$OUTFORM_TEST_READY"
+/bin/sleep 30
+`,
+    });
+    roots.push(tools.root);
+    const [ready, orphan] = [join(tools.root, "ready"), join(tools.root, "orphan")];
+    Object.assign(process.env, tools.env, { OUTFORM_TEST_READY: ready, OUTFORM_TEST_ORPHAN: orphan });
+    const controller = new AbortController();
+    const watch = setInterval(async () => {
+      if (await Bun.file(ready).exists()) controller.abort();
+    }, 20);
+    try {
+      await withClient("legacy", async (client) => {
+        const failure = await client
+          .callTool(
+            { name: "outform_extract", arguments: { source: "https://www.youtube.com/watch?v=aqz-KE-bpKQ" } },
+            { signal: controller.signal },
+          )
+          .then(
+            () => undefined,
+            (error: Error) => error,
+          );
+        expect(failure?.message).toContain("aborted");
+      });
+    } finally {
+      clearInterval(watch);
+    }
+    expect(await Bun.file(ready).exists()).toBe(true);
+    await Bun.sleep(2200);
+    expect(await Bun.file(orphan).exists()).toBe(false);
+  }, 20_000);
+
   test.each(eras)("download (%s) saves each item and answers its absolute path", async (era) => {
     const { clip } = await postWithVideos(["one", "two"]);
     const directory = await folder("saved");
@@ -466,6 +515,22 @@ describe("outform mcp", () => {
       [99, "Downloading video 1/1... 100%"],
       [100, "Preparing MP3 audio..."],
     ]);
+  });
+
+  test("a download without a progress token sends no progress notifications", async () => {
+    await postWithVideos(["one", "two"]);
+    const directory = await folder("quiet");
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => (now += 1000));
+    try {
+      await withClient("legacy", async (client, received) => {
+        const result = await client.callTool({ name: "outform_download", arguments: { url: post, directory } });
+        expect(value(result as CallToolResult).summary).toStartWith("Saved 2 files.");
+        expect(received.filter((message) => message.method === "notifications/progress")).toEqual([]);
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("percent lines come at the reporter's pace, at most once a second", async () => {
