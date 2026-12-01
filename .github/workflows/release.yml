@@ -111,6 +111,11 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      # A gzip of each program beside the raw one, about a third of the size, which Node unpacks with zlib alone.
+      # The raw files stay for the README's install lines; the checksums below list both.
+      - name: Gzip each program
+        run: cd artifacts && gzip --keep --no-name outform-*
+
       - name: Generate checksums
         run: cd artifacts && sha256sum outform-* > SHA256SUMS.txt
 
