@@ -29,6 +29,20 @@ import packageJson from "../package.json" with { type: "json" };
 
 const { version } = packageJson;
 
+const MCP_HELP = `
+MCP server:
+  outform mcp serves three tools to an agent host over stdio:
+    outform_extract   read a link or a local file, in pages of up to 24 KB
+    outform_download  save a public post's media as files, under ~/Downloads/Outform by default
+    outform_feedback  tell the Outform team what was broken, confusing or notably good
+  Add it to a host:
+    claude mcp add outform -- outform mcp
+    codex mcp add outform -- outform mcp
+  A download can take minutes, so let the host wait for long calls. Codex stops a call after
+  300 s unless tool_timeout_sec is raised under [mcp_servers.outform] in ~/.codex/config.toml.
+  Protocol messages go to stdout and logs to stderr; the server exits when stdin closes.
+`.trim();
+
 const HELP = `
 outform - curl for AI-ready content
 
@@ -42,6 +56,7 @@ Usage:
   outform doctor [--json]
   outform install [target ...] [--dry-run] [--json]
   outform feedback --message "<feedback>" [--json]
+  outform mcp
   outform --check
   outform --help
 
@@ -73,6 +88,7 @@ Commands:
   feedback                 Send feedback or a failed-task report; see feedback --help
   download                 Save MP4 videos, MP3 audio and original images; see download --help
   audio                    Convert a local audio/video file to MP3 without downloading
+  mcp                      Serve outform's tools to an agent host over MCP; see mcp --help
 
 Media downloads:
   Instagram, X/Twitter, TikTok, Pinterest, Facebook, Reddit, Vimeo, and YouTube post/video URLs.
@@ -83,6 +99,8 @@ Media downloads:
   To use your own FFmpeg, set OUTFORM_FFMPEG and OUTFORM_FFPROBE to absolute paths; install then downloads none.
   Use --format original to preserve source formats, including tool-free Spotify originals.
   Each post gets its own folder. Restricted, removed, or rate-limited posts may be unavailable.
+
+${MCP_HELP}
 
 Setup prerequisites:
   macOS: Homebrew with a compatible Whisper bottle.
@@ -309,6 +327,16 @@ async function runSetupCommand(requested: string[], shouldRun: boolean, jsonOutp
 }
 
 export async function run(args: string[]): Promise<void> {
+  if (args[0] === "mcp") {
+    if (args.includes("--help") || args.includes("-h")) {
+      process.stdout.write(MCP_HELP + "\n");
+      return;
+    }
+    // Loaded only here, so every other command starts without the MCP SDK.
+    const { serveMcp } = await import("./mcp");
+    serveMcp(args.slice(1));
+    return;
+  }
   if (args[0] === "feedback") {
     try {
       await runFeedbackCommand(args.slice(1));

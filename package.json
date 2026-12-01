@@ -51,6 +51,7 @@
     "printWidth": 120
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "^20",
     "@types/pdf-parse": "^1.1.5",
     "@types/turndown": "^5.0.6",
@@ -59,11 +60,13 @@
     "typescript": "^5"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
     "@mozilla/readability": "^0.6.0",
     "fflate": "^0.8.3",
     "hivenet": "^0.7.0",
     "linkedom": "^0.18.12",
     "pdf-parse": "^2.4.5",
-    "turndown": "^7.2.4"
+    "turndown": "^7.2.4",
+    "zod": "^4.2.0"
   }
 }

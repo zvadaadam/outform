@@ -322,6 +322,30 @@ Or copy it manually into your agent's skills directory, e.g. for Claude Code:
 cp -r node_modules/outform/skills/outform .claude/skills/outform
 ```
 
+## MCP server
+
+`outform mcp` serves outform to an agent host over MCP on stdio, with three tools:
+
+- `outform_extract` reads a link or a local file, given by absolute path, as Markdown, text or JSON. A long result comes in pages of at most 24 KB: call again with `offset` set to the answer's `next` until `next` is null.
+- `outform_download` saves a public post's videos, audio or images in a new folder under `~/Downloads/Outform`, or under an absolute `directory`, and answers each file's absolute path. `audio`, `resolution` and `maxItems` work as they do for `outform download`.
+- `outform_feedback` sends feedback to the Outform team, as `outform feedback` does.
+
+Add it to a host:
+
+```bash
+claude mcp add outform -- outform mcp
+codex mcp add outform -- outform mcp
+```
+
+A download can take minutes, so let the host wait for long tool calls. Codex stops a call after 300 seconds unless you raise the server's `tool_timeout_sec` in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.outform]
+tool_timeout_sec = 1800
+```
+
+Cancelling a call stops its work; files already saved stay. A failed call answers `{ "ok": false, "error": { "code", "message", "setupCommand"? } }` from the same issue the CLI reports. The server writes protocol messages to stdout and logs to stderr, and exits when its stdin closes.
+
 ## JS API
 
 Use the same extraction engine directly from Node.js or TypeScript:

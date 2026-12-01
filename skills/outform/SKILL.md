@@ -125,6 +125,16 @@ API: `download(url, {format: "mp3", directory, signal, resolution, maxBytes, max
 
 Ctrl-C/SIGTERM stop native child processes and remove staging files, retaining completed outputs; CLI exits 130/143. `DOWNLOAD_CANCELLED`, `DOWNLOAD_TIMEOUT`, `LIMIT_EXCEEDED`, and `VERIFICATION_FAILED` identify those failures. Before creating a result folder, errors throw; during saving, check the returned issues and files. A cached file should be passed to `convertAudio`, not re-downloaded from its original URL. A hosted caller owns its queue, retention and authorization separately.
 
+## MCP server
+
+When outform is connected as an MCP server (`outform mcp`), use its tools rather than the shell:
+
+- `outform_extract` with `source` (a link or an absolute path), `format` (`md`, `txt` or `json`) and optional `lang`. While the answer's `next` is not null, call again with `offset` set to `next`; each page holds at most 24 KB.
+- `outform_download` with `url` and optional `directory` (absolute), `audio`, `resolution` and `maxItems`. It saves under `~/Downloads/Outform` by default and answers each saved file's absolute path in `media[].file`.
+- `outform_feedback` with `category`, `subject` and `message`, as described under Feedback below.
+
+Read each answer's `summary` first. A failed call answers `{ "ok": false, "error": { "code", "message", "setupCommand"? } }`; a `setupCommand` installs what is missing: run it in a terminal, or ask the person to. Cancelling a call stops it and keeps the files already saved. Add the server to a host with `claude mcp add outform -- outform mcp` or `codex mcp add outform -- outform mcp`; downloads can outlast Codex's 300-second call limit unless its `tool_timeout_sec` is raised.
+
 ## JS API
 
 The same engine is importable from Node/TypeScript when outform is a project dependency:
