@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { publicFetch } from "../../utils/public-fetch";
 import type { MediaSaveOptions } from "./metadata";
 import { mediaError, mediaSourceFailure } from "../../errors";
+import { loginOnlyLink, mediaPlatform, shareLinkPlatform } from "../../utils/url";
 
 export async function fetchMediaPage(
   input: string | URL,
@@ -47,24 +48,38 @@ const SHARE_HEADERS = {
   "Sec-Fetch-Site": "none",
 };
 
-/** Follow a share link's redirects (public addresses only, a few hops) and return the address it reaches. */
-export async function resolveShareLink(url: string, signal?: AbortSignal): Promise<string> {
-  let response: Response;
-  try {
-    response = await publicFetch(url, {
-      headers: SHARE_HEADERS,
-      signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
-    });
-  } catch {
-    signal?.throwIfAborted();
-    throw mediaError(
-      "Could not open the share link. Check your connection and retry later; only public servers are allowed.",
-      url,
-    );
+/**
+ * Follow a share link's redirects (public addresses only, a few hops) to the first address that names a post, or a page
+ * that needs a login, and return that address without requesting it: the post's own page may refuse anonymous visits
+ * even though its address is all outform needs. A link that ends anywhere else returns the last page it reached.
+ */
+export async function resolveShareLink(link: string, signal?: AbortSignal): Promise<string> {
+  let url = new URL(link);
+  for (let hop = 0; hop < 5; hop++) {
+    let response: Response;
+    try {
+      response = await publicFetch(url, {
+        headers: SHARE_HEADERS,
+        redirect: "manual",
+        signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
+      });
+    } catch {
+      signal?.throwIfAborted();
+      throw mediaError(
+        "Could not open the share link. Check your connection and retry later; only public servers are allowed.",
+        link,
+      );
+    }
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (!location) {
+      if (!response.ok) throw mediaSourceFailure(`HTTP ${response.status}`, link);
+      return url.href;
+    }
+    url = new URL(location, url);
+    if ((mediaPlatform(url.href) && !shareLinkPlatform(url.href)) || loginOnlyLink(url.href)) return url.href;
   }
-  await response.body?.cancel();
-  if (!response.ok) throw mediaSourceFailure(`HTTP ${response.status}`, url);
-  return response.url;
+  return url.href;
 }
 
 export async function downloadHttpMedia(

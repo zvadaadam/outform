@@ -86,9 +86,9 @@ describe("public media network policy", () => {
       }
       const good = await publicFetch('http://public.example/ok', {signal:AbortSignal.timeout(1000)});
       const body = await good.text();
-      const shared = await publicFetch('http://public.example/share', {signal:AbortSignal.timeout(1000)});
-      await shared.text();
-      console.log(JSON.stringify({errors,connected:connected.slice(0, 3),resolved:resolved.slice(0, 5),body,goodUrl:good.url,sharedUrl:shared.url}));
+      const before = connected.length;
+      const shared = await publicFetch('http://public.example/share', {signal:AbortSignal.timeout(1000),redirect:'manual'});
+      console.log(JSON.stringify({errors,connected:connected.slice(0, 3),resolved:resolved.slice(0, 5),body,manual:{status:shared.status,location:shared.headers.get('location'),requests:connected.length - before}}));
     `;
     const proc = Bun.spawn(["node", "--input-type=module", "-e", script], { stdout: "pipe", stderr: "pipe" });
     const output = await new Response(proc.stdout).text();
@@ -112,8 +112,7 @@ describe("public media network policy", () => {
       "public.example",
     ]);
     expect(data.body).toBe("image bytes");
-    // Callers such as share-link resolution read the address that finally answered.
-    expect(data.goodUrl).toBe("http://public.example/ok");
-    expect(data.sharedUrl).toBe("http://public.example/ok");
+    // Manual mode answers the redirect itself and does not request where it points.
+    expect(data.manual).toEqual({ status: 302, location: "/ok", requests: 1 });
   });
 });

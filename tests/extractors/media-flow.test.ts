@@ -65,13 +65,11 @@ async function fixture(entries: unknown[], videoTools = false, metadataOverrides
     preload,
     `import { mock } from "bun:test";
     mock.module(${JSON.stringify(resolve("src/utils/public-fetch.ts"))}, () => ({ publicFetch: async (url, options) => {
-      const shared = JSON.parse(process.env.OUTFORM_TEST_SHARES || "{}")[String(url)];
-      if (shared) {
+      if (options.redirect === "manual") {
         const calls = process.env.OUTFORM_TEST_SHARE_CALLS;
         if (calls) require("node:fs").appendFileSync(calls, String(url) + " " + JSON.stringify(options.headers) + "\\n");
-        const response = new Response("redirected");
-        Object.defineProperty(response, "url", { value: shared });
-        return response;
+        const location = JSON.parse(process.env.OUTFORM_TEST_SHARES || "{}")[String(url)];
+        return location ? new Response(null, { status: 302, headers: { location } }) : new Response("page");
       }
       const failure = process.env.OUTFORM_TEST_PAGE_FAILURE;
       if (failure === "network") throw new Error("fetch failed: internal details");
@@ -455,8 +453,12 @@ describe("share links", () => {
       expect(result.data.source).toBe(post);
       expect(result.stderr).toContain("Opening share link...");
       expect(await readFile(f.calls, "utf8")).toContain(`-- ${post}\n`);
-      // Browser navigation headers: Instagram serves an error page to other requests.
-      expect(await readFile(shares, "utf8")).toContain('"Sec-Fetch-Mode":"navigate"');
+      // One request, for the share link with browser navigation headers (Instagram serves an error page to others);
+      // the post's own page is never requested.
+      const requests = (await readFile(shares, "utf8")).trim().split("\n");
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toStartWith(`${link} `);
+      expect(requests[0]).toContain('"Sec-Fetch-Mode":"navigate"');
     } finally {
       server.stop(true);
     }

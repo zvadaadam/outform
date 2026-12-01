@@ -43,16 +43,13 @@ export function isPublicAddress(address: string): boolean {
 const blocked = () =>
   new Error("The media URL points to a private or reserved network address. Only public media servers are allowed.");
 
-/** Report the address that answered, after redirects, as fetch() does in Response.url. */
-function answeredBy(response: Response, url: URL): Response {
-  Object.defineProperty(response, "url", { value: url.href });
-  return response;
-}
-
-/** GET a public media resource, validating DNS at connection time and every redirect. */
+/**
+ * GET a public media resource, validating DNS at connection time and every redirect. With `redirect: "manual"` a
+ * redirect is answered as it is (its status and `location`), so a caller can decide whether to request the next address.
+ */
 export async function publicFetch(
   input: string | URL,
-  options: { headers?: Record<string, string>; signal: AbortSignal },
+  options: { headers?: Record<string, string>; signal: AbortSignal; redirect?: "manual" },
 ): Promise<Response> {
   let url = new URL(input);
   for (let redirects = 0; redirects <= 5; redirects++) {
@@ -94,14 +91,15 @@ export async function publicFetch(
       request.end();
     });
     const status = response.statusCode ?? 502;
-    if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-      response.destroy();
-      url = new URL(response.headers.location, url);
-      continue;
-    }
     const headers = new Headers();
     for (const [key, value] of Object.entries(response.headers))
       if (value !== undefined) headers.set(key, Array.isArray(value) ? value.join(", ") : value);
+    if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
+      response.destroy();
+      if (options.redirect === "manual") return new Response(null, { status, headers });
+      url = new URL(response.headers.location, url);
+      continue;
+    }
     const encoding = headers.get("content-encoding");
     const decoder =
       encoding === "gzip"
@@ -119,15 +117,12 @@ export async function publicFetch(
     }
     if ([204, 205, 304].includes(status)) {
       response.destroy();
-      return answeredBy(new Response(null, { status, headers }), url);
+      return new Response(null, { status, headers });
     }
-    return answeredBy(
-      new Response(Readable.toWeb(decoder ? response.pipe(decoder) : response) as ReadableStream<Uint8Array>, {
-        status,
-        headers,
-      }),
-      url,
-    );
+    return new Response(Readable.toWeb(decoder ? response.pipe(decoder) : response) as ReadableStream<Uint8Array>, {
+      status,
+      headers,
+    });
   }
   throw new Error("The media server redirected too many times. Retry the original post URL later.");
 }
