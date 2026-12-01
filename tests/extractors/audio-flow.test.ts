@@ -382,6 +382,47 @@ describe.skipIf(!available)("native media exports and local conversion", () => {
     30_000,
   );
 
+  test("caps video at 1080 on the shorter side, so 1080x1920 portrait keeps full size", async () => {
+    const f = await fixture();
+    const input = await generated(f.root);
+    const requests: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        requests.push(new URL(request.url).pathname);
+        return new Response(Bun.file(input.video));
+      },
+    });
+    try {
+      const format = (id: string, width: number, height: number, vcodec = "h264") => ({
+        format_id: id,
+        url: new URL(`/${id}.mp4`, server.url).href,
+        ext: "mp4",
+        protocol: "http",
+        vcodec,
+        acodec: "aac",
+        width,
+        height,
+      });
+      const selected = async (formats: ReturnType<typeof format>[], flags: string[] = []) => {
+        requests.length = 0;
+        await writeFile(f.metadataPath, JSON.stringify({ ...videoInfo("sizes", server.url.href), formats }));
+        const result = await f.run(["src/bin.ts", "download", source, ...flags, "--output", f.output, "--json"]);
+        expect(result.data.issues).toEqual([]);
+        return [...new Set(requests)];
+      };
+      const landscape = [format("uhd", 3840, 2160, "vp9"), format("fhd", 1920, 1080), format("hd", 1280, 720)];
+      expect(await selected(landscape)).toEqual(["/fhd.mp4"]);
+      expect(await selected(landscape, ["--resolution", "720"])).toEqual(["/hd.mp4"]);
+      expect(await selected(landscape, ["--resolution", "2160"])).toEqual(["/uhd.mp4"]);
+      expect(await selected(landscape, ["--format", "original"])).toEqual(["/uhd.mp4"]);
+      expect(await selected(landscape, ["--format", "original", "--resolution", "720"])).toEqual(["/hd.mp4"]);
+      expect(await selected([format("reel", 1080, 1920), format("small", 720, 1280)])).toEqual(["/reel.mp4"]);
+    } finally {
+      server.stop(true);
+    }
+  }, 90_000);
+
   test("default audio exports produce MP3 and explicit MP3 skips photos", async () => {
     const f = await fixture();
     const input = await generated(f.root);

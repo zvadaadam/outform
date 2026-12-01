@@ -140,10 +140,28 @@ describe("CLI error handling", () => {
     ["--format", "webm", "--json"],
     ["--format", "mp4", "--audio", "--json"],
     ["--format", "original", "--audio", "--json"],
+    ["--resolution", "abc", "--json"],
+    ["--resolution", "0", "--json"],
+    ["--resolution", "-720", "--json"],
   ])("rejects invalid or conflicting export choices before requesting tools: %j", async (...args) => {
     const result = await collect(run(["download", "https://youtu.be/abc123def45", ...args], NO_TOOLS_ENV));
     expect(result.exitCode).toBe(1);
     expect(JSON.parse(result.stdout).issues[0].code).toBe("INVALID_OPTIONS");
+  });
+
+  test.each([
+    ["https://youtu.be/abc123def45", "--resolution", "720", "--json"],
+    ["audio", "./README.md", "--resolution", "720", "--json"],
+  ])("--resolution applies to downloads only: %j", async (...args) => {
+    const result = await collect(run(args, NO_TOOLS_ENV));
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout).issues[0].message).toBe("Use --resolution with outform download.");
+  });
+
+  test("download help documents the 1080p default and --resolution", async () => {
+    const { stdout } = await collect(run(["download", "--help"]));
+    expect(stdout).toContain("--resolution <height>");
+    expect(stdout).toContain("up to 1080p by default");
   });
 
   test("no source prints error to stderr and exits 1", async () => {

@@ -399,6 +399,8 @@ describe("social CLI and API downloads", () => {
       { maxBytes: 0 },
       { maxDuration: -1 },
       { maxItems: 1.5 },
+      { maxHeight: 0 },
+      { maxHeight: 720.5 },
       { timeoutMs: 2147483648 },
       { format: "webm" },
     ]) {
@@ -409,6 +411,38 @@ describe("social CLI and API downloads", () => {
       expect(result.data.code).toBe("INVALID_OPTIONS");
     }
     expect(await readdir(f.tools.root)).not.toContain("calls");
+  });
+});
+
+describe("video size", () => {
+  const video = [
+    {
+      id: "video",
+      formats: [{ url: "https://cdn.example/video.m3u8", protocol: "m3u8_native", vcodec: "h264", acodec: "aac" }],
+    },
+  ];
+  test.each([
+    [[], "-S res:1080,vcodec:h264,acodec:aac "],
+    [["--resolution", "720"], "-S res:720,vcodec:h264,acodec:aac "],
+    [["--resolution", "2160"], "-S res:2160,vcodec:h264,acodec:aac "],
+    [["--format", "original"], null],
+    [["--format", "original", "--resolution", "2160"], "-S res:2160 "],
+  ])("download %j asks yt-dlp for %s", async (flags, sort) => {
+    const f = await fixture(video, true);
+    await f.run(["src/bin.ts", "download", source, ...flags, "--output", f.output, "--json"]);
+    const call = (await readFile(f.calls, "utf8")).split("\n").find((line) => line.includes("--load-info-json"));
+    if (sort) expect(call).toContain(sort);
+    else expect(call).not.toContain("-S ");
+  });
+
+  test("API maxHeight sets the same cap", async () => {
+    const f = await fixture(video, true);
+    const result = await f.run([
+      "-e",
+      `import {download} from './src/index.ts'; console.log(JSON.stringify((await download(${JSON.stringify(source)}, {directory: ${JSON.stringify(f.output)}, maxHeight: 480})).json));`,
+    ]);
+    expect(result.data.issues[0].code).toBe("DOWNLOAD_FAILED");
+    expect(await readFile(f.calls, "utf8")).toContain("-S res:480,vcodec:h264,acodec:aac ");
   });
 });
 

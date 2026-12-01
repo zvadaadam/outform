@@ -36,7 +36,7 @@ Give it a URL or file path. Get back clean content for humans, scripts, and codi
 
 Usage:
   outform <source> [options]
-  outform download <url> [--audio] [--output <directory>] [--json|--text]
+  outform download <url> [--audio] [--resolution <height>] [--output <directory>] [--json|--text]
   outform audio <file> [--output <directory>] [--json|--text]
   outform [options]      Read a URL or file path from stdin
   outform doctor [--json]
@@ -61,6 +61,7 @@ Options:
   --lang <code>            Caption language for YouTube (default: en)
   --provider <name>        Chapter provider for --chapters (claude|codex|none)
   --format <format>        Extraction: md|txt|json; download: mp4|mp3|original
+  --resolution <height>    Largest video to download, by its shorter side (default 1080)
   --check                  Alias for human-readable doctor output
   --version                Show version
   --help                   Show this help
@@ -116,15 +117,20 @@ outform download <url> [options]
 Save public media and metadata.json in a new folder under ./outform-downloads.
 By default, save MP4 videos, MP3 audio and original images.
 
-  --audio            Save audio only as MP3; skip photos
-  --output <dir>     Parent directory for saved files
-  --json             Print the download report as JSON
-  --text             Print the download report as plain text
+  --audio               Save audio only as MP3; skip photos
+  --resolution <height> Largest video to fetch, by its shorter side (default 1080)
+  --output <dir>        Parent directory for saved files
+  --json                Print the download report as JSON
+  --text                Print the download report as plain text
 
 Advanced formats:
-  --format original  Preserve source formats, including MKV/WebM
+  --format original  Preserve source formats, including MKV/WebM; best available
+                     resolution unless --resolution is given
   --format mp4       Explicitly select the default export
   --format mp3       Same as --audio
+
+Videos are fetched up to 1080p by default. The limit applies to the shorter side,
+so 1080x1920 portrait video keeps its full size. Use --resolution 2160 or 720 to change it.
 
 Compatible MP4/MP3 files are preserved. Other media is repackaged or converted;
 encoding can take time and slightly change quality. Original mode avoids encoding.
@@ -139,6 +145,7 @@ Examples:
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --audio --json
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --format original
+  outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --resolution 2160
 `.trim();
 
 const AUDIO_HELP = `
@@ -206,6 +213,14 @@ function resolveMediaFormat(values: Record<string, unknown>, converting: boolean
   if ((values.audio || converting) && format && format !== "mp3")
     throw new Error("Audio export produces MP3. Use --format mp3, or omit --audio to keep the video.");
   return format ?? (values.audio || converting ? "mp3" : "mp4");
+}
+
+function resolveMaxHeight(values: Record<string, unknown>): number | undefined {
+  const resolution = values.resolution as string | undefined;
+  if (resolution === undefined) return undefined;
+  if (!/^\d+$/.test(resolution) || !Number.isSafeInteger(Number(resolution)) || Number(resolution) === 0)
+    throw new Error(`Invalid --resolution: ${resolution}. Use a height in pixels, such as 720 or 2160.`);
+  return Number(resolution);
 }
 
 function resolveChapters(values: Record<string, unknown>): boolean {
@@ -323,6 +338,7 @@ export async function run(args: string[]): Promise<void> {
         text: { type: "boolean", default: false },
         output: { type: "string" },
         format: { type: "string" },
+        resolution: { type: "string" },
         lang: { type: "string", default: "en" },
         provider: { type: "string" },
         run: { type: "boolean", default: false },
@@ -385,6 +401,10 @@ export async function run(args: string[]): Promise<void> {
     );
     return;
   }
+  if (values.resolution !== undefined && !downloading) {
+    cliError(new Error("Use --resolution with outform download."), values.json);
+    return;
+  }
   if ((downloading || converting) && (values.chapters || values.provider || values.raw || positionals.length > 2)) {
     cliError(
       new Error(
@@ -412,10 +432,12 @@ export async function run(args: string[]): Promise<void> {
   let chaptersRequested: boolean;
   let provider: ExtractProvider | undefined;
   let mediaFormat: DownloadOptions["format"];
+  let maxHeight: number | undefined;
 
   try {
     format = resolveFormat(values, downloading || converting);
     if (downloading || converting) mediaFormat = resolveMediaFormat(values, converting);
+    maxHeight = resolveMaxHeight(values);
     chaptersRequested = resolveChapters(values);
     provider = resolveProvider(values, chaptersRequested);
   } catch (error) {
@@ -451,7 +473,7 @@ export async function run(args: string[]): Promise<void> {
       const saveOptions = { directory: options.output, logger: createStderrLogger(), signal: controller.signal };
       const result = converting
         ? await convertAudio(url, saveOptions)
-        : await download(url, { ...saveOptions, format: mediaFormat });
+        : await download(url, { ...saveOptions, format: mediaFormat, maxHeight });
       await emitOutput(render(result, options.format));
       if (result.issues.length) {
         const saved = result.json.media.filter((asset) => asset.file).length;

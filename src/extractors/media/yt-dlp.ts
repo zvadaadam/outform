@@ -238,16 +238,19 @@ export async function downloadYtDlpMedia(
   const info = { ...entry };
   for (const key of ["entries", "_filename", "filename", "filepath", "requested_downloads", "__files_to_move"])
     delete info[key];
-  // Metadata may already contain a selection made before the export format was chosen.
-  if (options.format !== "original") delete info.requested_formats;
+  // yt-dlp's res is the shorter side, so a 1080 cap keeps 1080×1920 portrait video at full size.
+  const sort =
+    options.format === "original"
+      ? options.maxHeight === undefined
+        ? null
+        : `res:${options.maxHeight}`
+      : `res:${options.maxHeight ?? 1080},vcodec:h264,acodec:aac`;
+  // Metadata may already contain a selection made before the export format or size was chosen.
+  if (sort) delete info.requested_formats;
   await writeFile(join(stage, "info.json"), JSON.stringify(info));
   const downloaded = await runDownloader(
     [
-      ...(options.format === "mp3"
-        ? ["-f", "bestaudio/best"]
-        : options.format === "original"
-          ? []
-          : ["-S", "res,vcodec:h264,acodec:aac"]),
+      ...(options.format === "mp3" ? ["-f", "bestaudio/best"] : sort ? ["-S", sort] : []),
       ...(options.maxBytes === undefined ? [] : ["--max-filesize", String(options.maxBytes)]),
       "--load-info-json",
       join(stage, "info.json"),
