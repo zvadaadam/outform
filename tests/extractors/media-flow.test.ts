@@ -611,11 +611,11 @@ describe("caller-provided FFmpeg", () => {
       formats: [{ url: "https://cdn.example/video.m3u8", protocol: "m3u8_native", vcodec: "h264", acodec: "aac" }],
     },
   ];
-  // Like a build with x264 but without LAME or zimg: it lists no libmp3lame encoder and no zscale filter.
+  // Like a build with x264 but without LAME or zimg, failing as FFmpeg 9 does (measured with real builds).
   const limitedFfmpeg = `#!/bin/sh
 case "$*" in
-  *-encoders*) printf ' V....D libx264              libx264 H.264\\n A....D aac                  AAC\\n' ;;
-  *-filters*) printf ' .S tonemap           V->V       Conversion to/from different dynamic ranges.\\n' ;;
+  *zscale*) echo "[AVFilterGraph @ 0x7abec1c200] No such filter: 'zscale'" >&2; exit 8 ;;
+  *libmp3lame*) echo "[aost#0:0 @ 0x78d2820000] Unknown encoder 'libmp3lame'" >&2; exit 8 ;;
   *) echo "unexpected ffmpeg run: $*" >&2; exit 1 ;;
 esac
 `;

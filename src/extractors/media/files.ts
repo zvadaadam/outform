@@ -15,55 +15,40 @@ const LOCAL_INPUT = [
   "mov,matroska,webm,mp3,ogg,flac,wav,aac,avi,flv,mpeg,mpegts,asf,aiff",
 ];
 
-const ffmpegLists = new Map<string, Promise<Set<string>>>();
-
-/** Names printed by `ffmpeg -encoders` or `ffmpeg -filters` for the FFmpeg in use, read once per process. */
-function ffmpegList(list: "encoders" | "filters", signal: AbortSignal): Promise<Set<string>> {
-  const key = `${toolPath("ffmpeg")}\n${list}`;
-  let names = ffmpegLists.get(key);
-  if (!names) {
-    names = waitForResult(spawn(["ffmpeg", "-hide_banner", `-${list}`], { signal })).then(({ stdout, exitCode }) => {
-      if (exitCode !== 0) throw new Error(`FFmpeg could not list its ${list}.`);
-      // Rows start with a capability flag column (2 characters for FFmpeg 9 filters), then the name.
-      return new Set(stdout.split("\n").flatMap((line) => line.match(/^\s*[A-Z.|]{2,6}\s+(\S+)/)?.[1] ?? []));
-    });
-    ffmpegLists.set(key, names);
-    names.catch(() => ffmpegLists.delete(key));
-  }
-  return names;
-}
-
-/** Fail an export with the missing encoder or filter named, instead of a generic FFmpeg failure. */
-async function requireFfmpeg(
-  kind: "encoder" | "filter",
-  names: string[],
-  purpose: string,
-  source: string,
-  signal: AbortSignal,
-) {
-  const available = await ffmpegList(kind === "encoder" ? "encoders" : "filters", signal);
-  const missing = names.find((name) => !available.has(name));
-  if (missing)
-    throw new OutformError({
-      code: "MISSING_DEPENDENCY",
-      capability: "media",
-      urlType: "media",
-      url: source,
-      dependency: missing,
-      message: `This FFmpeg (${toolPath("ffmpeg")}) has no ${missing} ${kind}, which ${purpose} needs. Other exports still work; use an FFmpeg build that includes ${missing}.`,
-    });
-}
+/** What each optional FFmpeg part is needed for, when a build lacks it. */
+const NEEDED_FOR: Record<string, string> = {
+  libmp3lame: "MP3 export",
+  libx264: "MP4 video encoding",
+  aac: "MP4 audio encoding",
+  zscale: "HDR-to-SDR tone-mapping",
+  tonemap: "HDR-to-SDR tone-mapping",
+};
 
 async function run(command: string, args: string[], source: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const result = await waitForResult(spawn([command, ...args], { signal }));
   signal.throwIfAborted();
-  if (result.exitCode !== 0)
+  if (result.exitCode !== 0) {
+    // A build without an encoder or filter says so; name it instead of calling the media unreadable.
+    const missing =
+      /Unknown encoder '([^']+)'/.exec(result.stderr)?.[1] ?? /No such filter: '([^']+)'/.exec(result.stderr)?.[1];
+    if (missing) {
+      const kind = result.stderr.includes("Unknown encoder") ? "encoder" : "filter";
+      throw new OutformError({
+        code: "MISSING_DEPENDENCY",
+        capability: "media",
+        urlType: "media",
+        url: source,
+        dependency: missing,
+        message: `This FFmpeg (${toolPath("ffmpeg")}) has no ${missing} ${kind}, which ${NEEDED_FOR[missing] ?? "this export"} needs. Other exports still work; use an FFmpeg build that includes ${missing}.`,
+      });
+    }
     throw mediaError(
       `${command} could not read or process this media. The file may be corrupt or unsupported.`,
       source,
       "VERIFICATION_FAILED",
     );
+  }
   return result.stdout;
 }
 
@@ -226,7 +211,6 @@ export async function convertMediaAudio(
   if (original.contentType === "audio/mpeg" && original.kind === "audio") {
     await pipeline(createReadStream(file), createWriteStream(output, { flags: "wx" }), { signal });
   } else {
-    await requireFfmpeg("encoder", ["libmp3lame"], "MP3 export", source, signal);
     await run(
       "ffmpeg",
       [
@@ -287,9 +271,6 @@ export async function convertMediaVideo(
   if (original.contentType === "video/mp4" && copyVideo && copyAudio && extname(file).toLowerCase() === ".mp4") {
     return { file, original, artifact: await verifyMediaFile(file, "video", source, options, signal, true) };
   }
-  if (!copyVideo) await requireFfmpeg("encoder", ["libx264"], "MP4 video encoding", source, signal);
-  if (original.hdr) await requireFfmpeg("filter", ["zscale", "tonemap"], "HDR-to-SDR tone-mapping", source, signal);
-  if (!copyAudio) await requireFfmpeg("encoder", ["aac"], "MP4 audio encoding", source, signal);
   logProgress(
     copyVideo && copyAudio ? "Repackaging video as MP4..." : "Converting video to MP4 (this can take time)...",
     logger,
