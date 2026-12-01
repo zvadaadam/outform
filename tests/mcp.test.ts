@@ -160,6 +160,9 @@ describe("outform mcp", () => {
       expect(client.getServerVersion()).toMatchObject({ name: "outform", version: "0.4.1" });
       expect(client.getInstructions()).toContain("The outform skill (skill://outform/SKILL.md)");
       const { tools } = await client.listTools();
+      expect(tools[0]!.description).toContain(
+        "A json page alone is not valid JSON: join the pages' content before parsing.",
+      );
       expect(tools.map((tool) => [tool.name, tool.title])).toEqual([
         ["outform_extract", "Read a link or file"],
         ["outform_download", "Save a public post's media"],

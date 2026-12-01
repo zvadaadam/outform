@@ -160,7 +160,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
     {
       title: "Read a link or file",
       description:
-        "Read a web page, PDF, YouTube video (metadata, chapters and timed transcript), public social post, or a local PDF, HTML, Markdown or text file as Markdown, plain text or JSON. Answers one page of at most 24 KB; while next is not null, call again with offset set to next.",
+        "Read a web page, PDF, YouTube video (metadata, chapters and timed transcript), public social post, or a local PDF, HTML, Markdown or text file as Markdown, plain text or JSON. Answers one page of at most 24 KB; while next is not null, call again with offset set to next. A json page alone is not valid JSON: join the pages' content before parsing.",
       inputSchema: listed(extractInput),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
