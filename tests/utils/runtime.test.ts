@@ -149,6 +149,7 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
     const install = await installTargets(["ffmpeg"]);
     expect(install.ready).toBe(false);
     expect(install.results[0]?.issue?.message).toContain(message);
+    expect(install.results[0]?.issue?.message).not.toContain("..");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

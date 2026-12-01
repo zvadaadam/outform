@@ -563,11 +563,13 @@ export async function installTargets(targets: SetupTarget[] = EXTRACTION_TARGETS
         `${config.name} is ${provided ? "provided by OUTFORM_FFMPEG and OUTFORM_FFPROBE" : plan.installed ? "already installed" : "installed"} and ready.`,
       );
     } catch (error) {
+      // Messages may already end with a period; keep one before the next sentence.
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
       const issue = setupFailedIssue({
         target,
         name: config.name,
         manualHints: manualInstallHintsFor(target),
-        message: `${config.name}: ${error instanceof Error ? error.message : String(error)}. Rerun \`outform install\` after fixing this.`,
+        message: `${config.name}: ${reason}. Rerun \`outform install\` after fixing this.`,
       });
       results.push({ target, status: "failed", issue });
       logError(issue.message);
