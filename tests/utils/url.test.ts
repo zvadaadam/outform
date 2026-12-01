@@ -33,11 +33,17 @@ describe("share links", () => {
   test.each([
     ["https://www.instagram.com/share/_a7bsO89b", "instagram"],
     ["https://www.instagram.com/share/reel/_gdkGEJBn/", "instagram"],
-    ["https://www.tiktok.com/t/ZTRC5xgJp/", "tiktok"],
     ["https://www.reddit.com/r/Volumeeating/s/rbpk7NYWv0", "reddit"],
   ])("%s is a %s share link to follow", (url, platform) => {
     expect(shareLinkPlatform(url)).toBe(platform as never);
     expect(mediaPlatform(url)).toBe(platform as never);
+  });
+
+  test("TikTok short links go to yt-dlp like vm.tiktok.com links", () => {
+    for (const url of ["https://www.tiktok.com/t/ZTRC5xgJp/", "https://vm.tiktok.com/ZTR45GpSF/"]) {
+      expect(shareLinkPlatform(url)).toBeNull();
+      expect(mediaPlatform(url)).toBe("tiktok");
+    }
   });
 
   test.each([

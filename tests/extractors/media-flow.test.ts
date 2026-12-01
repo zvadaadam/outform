@@ -462,8 +462,17 @@ describe("share links", () => {
     }
   });
 
+  test("hands a TikTok short link to yt-dlp unchanged, as vm.tiktok.com links are", async () => {
+    const f = await fixture([]);
+    const link = "https://www.tiktok.com/t/ZTRC5xgJp/";
+    const shares = join(f.tools.root, "share-calls");
+    const result = await f.run(["src/bin.ts", "download", link, "--json"], { OUTFORM_TEST_SHARE_CALLS: shares });
+    expect(result.stderr).not.toContain("Opening share link");
+    expect(await Bun.file(shares).exists()).toBe(false);
+    expect(await readFile(f.calls, "utf8")).toContain(`-- ${link}\n`);
+  });
+
   test.each([
-    ["https://www.tiktok.com/t/ZTRC5xgJp/", "https://www.tiktok.com/?_r=1"],
     ["https://www.instagram.com/share/reel/expired", "https://www.instagram.com/share/reel/expired"],
     ["https://www.instagram.com/share/x1", "https://www.instagram.com/accounts/login/?next=%2Fshare%2Fx1"],
   ])("refuses %s when it leads to %s instead of a post", async (link, final) => {

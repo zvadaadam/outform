@@ -30,7 +30,6 @@ export function shareLinkPlatform(input: string): MediaPlatform | null {
   if (!parsed) return null;
   const { host, path } = parsed;
   if (host === "instagram.com" && /^\/share\/(?:reel\/)?[\w-]+\/?$/.test(path)) return "instagram";
-  if (host === "tiktok.com" && /^\/t\/\w+\/?$/.test(path)) return "tiktok";
   if (["reddit.com", "old.reddit.com"].includes(host) && /^\/r\/\w+\/s\/\w+\/?$/.test(path)) return "reddit";
   return null;
 }
@@ -58,6 +57,8 @@ export function mediaPlatform(input: string): MediaPlatform | null {
     return "x";
   if (
     (host === "tiktok.com" && /^\/@[^/]+\/(?:video|photo)\/\d+/.test(path)) ||
+    // yt-dlp follows TikTok short links itself.
+    (host === "tiktok.com" && /^\/t\/\w+\/?$/.test(path)) ||
     ["vm.tiktok.com", "vt.tiktok.com"].includes(host)
   )
     return "tiktok";
