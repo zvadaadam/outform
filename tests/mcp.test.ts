@@ -314,6 +314,47 @@ describe("outform mcp", () => {
     });
   });
 
+  test.each(eras)("later pages (%s) come from the last extraction for five minutes", async (era) => {
+    const root = await folder("kept");
+    const [notes, other] = [join(root, "notes.md"), join(root, "other.md")];
+    // Each version's lines name it, so an answer shows which extraction it was read from.
+    const version = (word: string) =>
+      writeFile(notes, `# Notes\n\n${Array.from({ length: 3000 }, (_, line) => `${word} ${line}`).join("\n\n")}\n`);
+    await writeFile(other, "# Other\n\nShort.\n");
+    await withClient(era, async (client) => {
+      const read = async (args: Record<string, unknown>) =>
+        value((await client.callTool({ name: "outform_extract", arguments: args })) as CallToolResult)
+          .content as string;
+      await version("first");
+      expect(await read({ source: notes })).toContain("first ");
+      await version("second");
+      // A later page of the same source, format and language is the first extraction's.
+      expect(await read({ source: notes, offset: 30_000 })).toContain("first ");
+      // A first page always extracts again, and is then kept.
+      expect(await read({ source: notes })).toContain("second ");
+      await version("third");
+      expect(await read({ source: notes, offset: 30_000 })).toContain("second ");
+      // Another source replaces the kept extraction.
+      await read({ source: other });
+      expect(await read({ source: notes, offset: 30_000 })).toContain("third ");
+      // So does another format or language.
+      await version("fourth");
+      expect(await read({ source: notes, offset: 30_000, format: "txt" })).toContain("fourth ");
+      await version("fifth");
+      expect(await read({ source: notes, offset: 30_000, format: "txt", lang: "es" })).toContain("fifth ");
+      await version("sixth");
+      expect(await read({ source: notes, offset: 30_000, format: "txt", lang: "es" })).toContain("fifth ");
+      // After five minutes it extracts again.
+      const later = Date.now() + 5 * 60_000 + 1000;
+      const clock = spyOn(Date, "now").mockReturnValue(later);
+      try {
+        expect(await read({ source: notes, offset: 30_000, format: "txt", lang: "es" })).toContain("sixth ");
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
+
   test("extract answers a short source whole", async () => {
     const root = await folder("short");
     const file = join(root, "short.md");

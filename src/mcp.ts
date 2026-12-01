@@ -10,7 +10,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import outformSkill from "../skills/outform/SKILL.md";
 import feedbackSkill from "../skills/outform-feedback/SKILL.md";
-import { download, extract, render } from "./api";
+import { download, extract, render, type ExtractResult } from "./api";
 import { OutformError, invalidOptionsIssue, type OutformIssue } from "./errors";
 import { submitFeedback } from "./feedback";
 import { createStderrLogger, type ExtractLogger } from "./utils/log";
@@ -25,6 +25,8 @@ const INSTRUCTIONS =
 
 /** An answer carries at most this many bytes of UTF-8 content. */
 const PAGE_BYTES = 24 * 1024;
+/** How long an extraction serves later pages of the same source, format and language. */
+const KEPT_MS = 5 * 60_000;
 
 const extractInput = z.strictObject({
   source: z.string().min(1).describe("A link, or an absolute path to a local PDF, HTML, Markdown or text file"),
@@ -154,6 +156,9 @@ function downloadLogger(context: ServerContext): ExtractLogger {
 
 export function createOutformMcpServer(skills: SkillCatalog): McpServer {
   const server = new McpServer({ name: "outform", version: packageJson.version }, { instructions: INSTRUCTIONS });
+  // The last extraction, rendered: later pages of it are read from here rather than by extracting again, which for a
+  // video reruns yt-dlp and possibly Whisper. One entry; any other source, format or language replaces it.
+  let kept: { key: string; at: number; result: ExtractResult; text: string } | undefined;
 
   server.registerTool(
     "outform_extract",
@@ -169,13 +174,20 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
       if (isFailure(args)) return args;
       if (!webUrl(args.source) && !isAbsolute(args.source))
         return failure(invalidOptionsIssue(`Use a link or an absolute path, not ${args.source}.`));
+      const key = JSON.stringify([args.source, args.format, args.lang ?? "en"]);
+      const offset = args.offset ?? 0;
       try {
-        const result = await extract(args.source, {
-          ...(args.lang ? { lang: args.lang } : {}),
-          signal: context.mcpReq.signal,
-          logger: createStderrLogger(),
-        });
-        const { content, start, end, of } = page(render(result, args.format), args.offset ?? 0);
+        // A first page always extracts again.
+        if (!(offset > 0 && kept?.key === key && Date.now() - kept.at < KEPT_MS)) {
+          const result = await extract(args.source, {
+            ...(args.lang ? { lang: args.lang } : {}),
+            signal: context.mcpReq.signal,
+            logger: createStderrLogger(),
+          });
+          kept = { key, at: Date.now(), result, text: render(result, args.format) };
+        }
+        const { result, text } = kept;
+        const { content, start, end, of } = page(text, offset);
         const next = end < of ? end : null;
         return answer({
           summary:
