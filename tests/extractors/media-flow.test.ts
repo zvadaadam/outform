@@ -561,9 +561,9 @@ describe("video size", () => {
     },
   ];
   test.each([
-    [[], "-S res:1080,vcodec:h264,acodec:aac "],
-    [["--resolution", "720"], "-S res:720,vcodec:h264,acodec:aac "],
-    [["--resolution", "2160"], "-S res:2160,vcodec:h264,acodec:aac "],
+    [[], "-S res:1080,vcodec:h264,channels:2,acodec:aac "],
+    [["--resolution", "720"], "-S res:720,vcodec:h264,channels:2,acodec:aac "],
+    [["--resolution", "2160"], "-S res:2160,vcodec:h264,channels:2,acodec:aac "],
     [["--format", "original"], null],
     [["--format", "original", "--resolution", "2160"], "-S res:2160 "],
   ])("download %j asks yt-dlp for %s", async (flags, sort) => {
@@ -581,7 +581,7 @@ describe("video size", () => {
       `import {download} from './src/index.ts'; console.log(JSON.stringify((await download(${JSON.stringify(source)}, {directory: ${JSON.stringify(f.output)}, maxHeight: 480})).json));`,
     ]);
     expect(result.data.issues[0].code).toBe("DOWNLOAD_FAILED");
-    expect(await readFile(f.calls, "utf8")).toContain("-S res:480,vcodec:h264,acodec:aac ");
+    expect(await readFile(f.calls, "utf8")).toContain("-S res:480,vcodec:h264,channels:2,acodec:aac ");
   });
 });
 

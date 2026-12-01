@@ -415,6 +415,56 @@ describe.skipIf(!available)("native media exports and local conversion", () => {
     }
   }, 60_000);
 
+  test("prefers stereo audio to 5.1 for the default MP4 export", async () => {
+    const f = await fixture();
+    const input = await generated(f.root);
+    const requests: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        requests.push(path);
+        return new Response(Bun.file(path === "/video.mp4" ? input.video : input.audio));
+      },
+    });
+    try {
+      const at = (path: string) => new URL(path, server.url).href;
+      await writeFile(
+        f.metadataPath,
+        JSON.stringify({
+          ...videoInfo("sound", at("/video.mp4")),
+          formats: [
+            { format_id: "v", url: at("/video.mp4"), ext: "mp4", protocol: "http", vcodec: "h264", acodec: "none" },
+            {
+              format_id: "a6",
+              url: at("/surround.m4a"),
+              ext: "m4a",
+              protocol: "http",
+              vcodec: "none",
+              acodec: "aac",
+              audio_channels: 6,
+              abr: 384,
+            },
+            {
+              format_id: "a2",
+              url: at("/stereo.m4a"),
+              ext: "m4a",
+              protocol: "http",
+              vcodec: "none",
+              acodec: "aac",
+              audio_channels: 2,
+              abr: 128,
+            },
+          ],
+        }),
+      );
+      await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"]);
+      expect([...new Set(requests)].sort()).toEqual(["/stereo.m4a", "/video.mp4"]);
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
+
   test("caps video at 1080 on the shorter side, so 1080x1920 portrait keeps full size", async () => {
     const f = await fixture();
     const input = await generated(f.root);
