@@ -25,11 +25,8 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 if [ -n "$downloading" ] && [ -n "$OUTFORM_TEST_PROGRESS" ]; then
-  printf '%s\\n' '[info] video: Downloading 1 format(s): 0' '[outform-progress] downloading 100 1000 NA NA NA 0'
-  sleep 1.2
-  printf '%s\\n' '[outform-progress] downloading 500 1000 NA NA NA 0'
-  sleep 1.2
-  printf '%s\\n' '[outform-progress] downloading 800 1000 NA NA NA 0'
+  printf '%s\\n' '[info] video: Downloading 1 format(s): 0' '[outform-progress] downloading 100 1000 NA NA NA 0' \\
+    '[outform-progress] downloading 500 1000 NA NA NA 0' '[outform-progress] downloading 800 1000 NA NA NA 0'
 fi
 if [ -n "$downloading" ]; then
   printf 'incomplete video' > "$(/usr/bin/dirname "$output")/media.mp4"
@@ -64,6 +61,8 @@ async function fixture(entries: unknown[], videoTools = false, metadataOverrides
   await writeFile(
     preload,
     `import { mock } from "bun:test";
+    // A clock that advances one second at each reading, so progress timing needs no real waits.
+    if (process.env.OUTFORM_TEST_CLOCK) { let now = 0; Date.now = () => (now += 1000); }
     mock.module(${JSON.stringify(resolve("src/utils/public-fetch.ts"))}, () => ({ publicFetch: async (url, options) => {
       if (options.redirect === "manual") {
         const calls = process.env.OUTFORM_TEST_SHARE_CALLS;
@@ -522,7 +521,7 @@ describe("share links", () => {
 });
 
 describe("download progress", () => {
-  test("turns yt-dlp progress into stderr percent lines while stdout stays JSON", async () => {
+  test("turns yt-dlp progress into stderr percent lines, timed by a controlled clock", async () => {
     const f = await fixture(
       [
         {
@@ -534,11 +533,13 @@ describe("download progress", () => {
     );
     const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"], {
       OUTFORM_TEST_PROGRESS: "1",
+      OUTFORM_TEST_CLOCK: "1",
     });
     expect(result.data.type).toBe("media");
     const lines = result.stderr.split("\n").filter((line) => line.startsWith("  → Downloading video 1/1..."));
     expect(lines).toEqual([
       "  → Downloading video 1/1...",
+      "  → Downloading video 1/1... 10%",
       "  → Downloading video 1/1... 50%",
       "  → Downloading video 1/1... 80%",
     ]);
@@ -549,22 +550,20 @@ describe("download progress", () => {
   });
 
   test("reports direct HTTP downloads whose length is known", async () => {
-    // Bun.serve sends streamed bodies chunked; node:http keeps Content-Length while writing slowly.
-    const server = createServer(async (_request, response) => {
+    // Bun.serve sends streamed bodies chunked; node:http keeps Content-Length.
+    const server = createServer((_request, response) => {
       response.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length });
-      for (let offset = 0; offset < png.length; offset += 20) {
-        response.write(png.subarray(offset, offset + 20));
-        await Bun.sleep(450);
-      }
-      response.end();
+      response.end(png);
     });
     await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
     try {
       const { port } = server.address() as AddressInfo;
       const f = await fixture([photo("one", `http://127.0.0.1:${port}/photo.png`)]);
-      const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"]);
+      const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"], {
+        OUTFORM_TEST_CLOCK: "1",
+      });
       expect(result.exit).toBe(0);
-      expect(result.stderr).toMatch(/\n {2}→ Downloading image 1\/1\.\.\. (?:[1-9]\d?|100)%\n/);
+      expect(result.stderr).toContain("\n  → Downloading image 1/1... 100%\n");
       expect(await readFile(result.data.media[0].file)).toEqual(png);
     } finally {
       server.close();
