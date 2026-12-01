@@ -93,7 +93,7 @@ async function operation(
   options: MediaSaveOptions,
   run: (options: MediaSaveOptions & { signal: AbortSignal }) => Promise<MediaResult>,
 ) {
-  for (const key of ["maxBytes", "maxDuration", "maxItems", "maxHeight", "timeoutMs"] as const) {
+  for (const key of ["maxBytes", "maxDuration", "maxItems", "resolution", "timeoutMs"] as const) {
     const value = options[key];
     if (
       value !== undefined &&

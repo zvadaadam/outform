@@ -35,7 +35,7 @@ export interface MediaFileInfo {
 export interface MediaSaveOptions {
   format?: "mp4" | "mp3" | "original";
   /** Largest video to fetch, by its shorter side in pixels. MP4 defaults to 1080; original takes the best unless set. */
-  maxHeight?: number;
+  resolution?: number;
   signal?: AbortSignal;
   maxBytes?: number;
   maxDuration?: number;

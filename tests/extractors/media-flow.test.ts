@@ -416,8 +416,8 @@ describe("social CLI and API downloads", () => {
       { maxBytes: 0 },
       { maxDuration: -1 },
       { maxItems: 1.5 },
-      { maxHeight: 0 },
-      { maxHeight: 720.5 },
+      { resolution: 0 },
+      { resolution: 720.5 },
       { timeoutMs: 2147483648 },
       { format: "webm" },
     ]) {
@@ -574,11 +574,11 @@ describe("video size", () => {
     else expect(call).not.toContain("-S ");
   });
 
-  test("API maxHeight sets the same cap", async () => {
+  test("API resolution sets the same cap", async () => {
     const f = await fixture(video, true);
     const result = await f.run([
       "-e",
-      `import {download} from './src/index.ts'; console.log(JSON.stringify((await download(${JSON.stringify(source)}, {directory: ${JSON.stringify(f.output)}, maxHeight: 480})).json));`,
+      `import {download} from './src/index.ts'; console.log(JSON.stringify((await download(${JSON.stringify(source)}, {directory: ${JSON.stringify(f.output)}, resolution: 480})).json));`,
     ]);
     expect(result.data.issues[0].code).toBe("DOWNLOAD_FAILED");
     expect(await readFile(f.calls, "utf8")).toContain("-S res:480,vcodec:h264,channels:2,acodec:aac ");

@@ -299,10 +299,10 @@ export async function downloadYtDlpMedia(
   // channels:2 keeps stereo ahead of 5.1 tracks, such as YouTube's format 258.
   const sort =
     options.format === "original"
-      ? options.maxHeight === undefined
+      ? options.resolution === undefined
         ? null
-        : `res:${options.maxHeight}`
-      : `res:${options.maxHeight ?? 1080},vcodec:h264,channels:2,acodec:aac`;
+        : `res:${options.resolution}`
+      : `res:${options.resolution ?? 1080},vcodec:h264,channels:2,acodec:aac`;
   // Metadata may already contain a selection made before the export format or size was chosen.
   if (sort) delete info.requested_formats;
   await writeFile(join(stage, "info.json"), JSON.stringify(info));

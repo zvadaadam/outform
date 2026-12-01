@@ -216,7 +216,7 @@ function resolveMediaFormat(values: Record<string, unknown>, converting: boolean
   return format ?? (values.audio || converting ? "mp3" : "mp4");
 }
 
-function resolveMaxHeight(values: Record<string, unknown>): number | undefined {
+function resolveResolution(values: Record<string, unknown>): number | undefined {
   const resolution = values.resolution as string | undefined;
   if (resolution === undefined) return undefined;
   if (!/^\d+$/.test(resolution) || !Number.isSafeInteger(Number(resolution)) || Number(resolution) === 0)
@@ -433,12 +433,12 @@ export async function run(args: string[]): Promise<void> {
   let chaptersRequested: boolean;
   let provider: ExtractProvider | undefined;
   let mediaFormat: DownloadOptions["format"];
-  let maxHeight: number | undefined;
+  let resolution: number | undefined;
 
   try {
     format = resolveFormat(values, downloading || converting);
     if (downloading || converting) mediaFormat = resolveMediaFormat(values, converting);
-    maxHeight = resolveMaxHeight(values);
+    resolution = resolveResolution(values);
     chaptersRequested = resolveChapters(values);
     provider = resolveProvider(values, chaptersRequested);
   } catch (error) {
@@ -474,7 +474,7 @@ export async function run(args: string[]): Promise<void> {
       const saveOptions = { directory: options.output, logger: createStderrLogger(), signal: controller.signal };
       const result = converting
         ? await convertAudio(url, saveOptions)
-        : await download(url, { ...saveOptions, format: mediaFormat, maxHeight });
+        : await download(url, { ...saveOptions, format: mediaFormat, resolution });
       await emitOutput(render(result, options.format));
       if (result.issues.length) {
         const saved = result.json.media.filter((asset) => asset.file).length;
