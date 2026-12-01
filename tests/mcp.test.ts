@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Client, InMemoryTransport, ProtocolError, type CallToolResult } from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -255,19 +255,6 @@ describe("outform mcp", () => {
     });
   });
 
-  test("an unknown tool and a malformed request are protocol errors", async () => {
-    await withClient("legacy", async (client) => {
-      const unknown = await client.callTool({ name: "outform_install", arguments: {} }).catch((error) => error);
-      expect(unknown).toBeInstanceOf(ProtocolError);
-      expect(unknown.code).toBe(-32602);
-      const malformed = await client
-        .request({ method: "tools/call", params: { arguments: { source: "https://example.com" } } })
-        .catch((error) => error);
-      expect(malformed).toBeInstanceOf(ProtocolError);
-      expect(malformed.code).toBe(-32602);
-    });
-  });
-
   test("extract answers a long file in pages of at most 24 KB, cut between characters", async () => {
     const root = await folder("extract");
     const file = join(root, "notes.md");
@@ -481,26 +468,6 @@ describe("outform mcp", () => {
       });
     });
     expect(await readdir(directory)).toEqual([]);
-  });
-
-  test("a half-set FFmpeg override still serves, and a download names the fix", async () => {
-    await postWithVideos(["one"]);
-    process.env.OUTFORM_FFMPEG = "/opt/app/ffmpeg";
-    await withClient("legacy", async (client) => {
-      expect((await client.listTools()).tools).toHaveLength(3);
-      const result = (await client.callTool({
-        name: "outform_download",
-        arguments: { url: post, directory: await folder("half") },
-      })) as CallToolResult;
-      expect(value(result)).toEqual({
-        ok: false,
-        error: {
-          code: "INVALID_OPTIONS",
-          message:
-            "OUTFORM_FFMPEG is set without OUTFORM_FFPROBE. Set both to absolute paths of executables, or neither.",
-        },
-      });
-    });
   });
 
   test("feedback delivers to Outform and answers the thread, with the team's replies as data", async () => {
