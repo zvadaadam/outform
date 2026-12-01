@@ -95,6 +95,8 @@ async function operation(
   options: MediaSaveOptions,
   run: (options: MediaSaveOptions & { signal: AbortSignal }) => Promise<MediaResult>,
 ) {
+  // A half-set or relative OUTFORM_FFMPEG/OUTFORM_FFPROBE is refused before any request is made.
+  providedFfmpeg();
   for (const key of ["maxBytes", "maxDuration", "maxItems", "resolution", "timeoutMs"] as const) {
     const value = options[key];
     if (
@@ -210,7 +212,7 @@ async function saveMedia(
   if (options.maxItems !== undefined && result.media.length > options.maxItems)
     throw mediaError(`This post exceeds the ${options.maxItems}-item limit.`, url, "LIMIT_EXCEEDED");
   const nativeFiles = result.media.some((asset) => asset.kind !== "image");
-  // Throws for a half-set or relative OUTFORM_FFMPEG/OUTFORM_FFPROBE before any file is created.
+  // Checked when the operation started; here only to name a provided file that is missing.
   const provided = nativeFiles ? providedFfmpeg() : null;
   const exporting = nativeFiles && options.format !== "original";
   const needsFfmpeg =

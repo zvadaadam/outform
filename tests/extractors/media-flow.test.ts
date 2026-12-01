@@ -655,12 +655,21 @@ esac
   test.each([
     [{ OUTFORM_FFMPEG: "/opt/app/ffmpeg" }, "OUTFORM_FFMPEG is set without OUTFORM_FFPROBE"],
     [{ OUTFORM_FFPROBE: "/opt/app/ffprobe" }, "OUTFORM_FFPROBE is set without OUTFORM_FFMPEG"],
-  ])("refuses %j before creating output", async (variables, message) => {
+  ])("refuses %j before any request or output", async (variables, message) => {
     const f = await fixture(segmented);
-    const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"], variables);
-    expect(result.exit).toBe(1);
-    expect(result.data.issues[0].code).toBe("INVALID_OPTIONS");
-    expect(result.data.issues[0].message).toContain(message);
+    const shares = join(f.tools.root, "share-calls");
+    for (const link of [source, "https://www.instagram.com/share/reel/_gdkGEJBn"]) {
+      const result = await f.run(["src/bin.ts", "download", link, "--output", f.output, "--json"], {
+        ...variables,
+        OUTFORM_TEST_SHARE_CALLS: shares,
+      });
+      expect(result.exit).toBe(1);
+      expect(result.data.issues[0].code).toBe("INVALID_OPTIONS");
+      expect(result.data.issues[0].message).toContain(message);
+    }
+    // Neither the share link nor the post's details were requested.
+    expect(await Bun.file(shares).exists()).toBe(false);
+    expect(await Bun.file(f.calls).exists()).toBe(false);
     expect(await readdir(f.tools.root)).not.toContain("downloads");
   });
 
