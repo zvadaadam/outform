@@ -15,7 +15,7 @@ import { OutformError, invalidOptionsIssue, type OutformIssue } from "./errors";
 import { submitFeedback } from "./feedback";
 import { createStderrLogger, type ExtractLogger } from "./utils/log";
 import { providedFfmpeg } from "./utils/process";
-import { isValidUrl } from "./utils/url";
+import { webUrl } from "./utils/url";
 import packageJson from "../package.json" with { type: "json" };
 
 const INSTRUCTIONS =
@@ -167,7 +167,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
     async (input, context) => {
       const args = parse(extractInput, input);
       if (isFailure(args)) return args;
-      if (!isValidUrl(args.source) && !isAbsolute(args.source))
+      if (!webUrl(args.source) && !isAbsolute(args.source))
         return failure(invalidOptionsIssue(`Use a link or an absolute path, not ${args.source}.`));
       try {
         const result = await extract(args.source, {

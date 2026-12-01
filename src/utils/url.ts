@@ -13,7 +13,8 @@ export type MediaPlatform =
   | "youtube"
   | "spotify";
 
-function webUrl(input: string): { url: URL; host: string; path: string } | null {
+/** An http(s) link, parsed; null for anything else, file:// included. */
+export function webUrl(input: string): { url: URL; host: string; path: string } | null {
   let url: URL;
   try {
     url = new URL(input);

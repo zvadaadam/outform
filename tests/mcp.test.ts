@@ -227,7 +227,7 @@ describe("outform mcp", () => {
     });
   });
 
-  test("names invalid values, a relative path and a relative directory", async () => {
+  test("names invalid values, a relative path, a file link and a relative directory", async () => {
     await withClient("legacy", async (client) => {
       const failures = [
         [
@@ -237,6 +237,10 @@ describe("outform mcp", () => {
         [
           { name: "outform_extract", arguments: { source: "notes.md" } },
           "Use a link or an absolute path, not notes.md.",
+        ],
+        [
+          { name: "outform_extract", arguments: { source: "file:///tmp/notes.md" } },
+          "Use a link or an absolute path, not file:///tmp/notes.md.",
         ],
         [
           { name: "outform_download", arguments: { url: post, directory: "media" } },
