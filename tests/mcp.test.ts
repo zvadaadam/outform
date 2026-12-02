@@ -334,32 +334,38 @@ describe("outform mcp", () => {
     await writeFile(other, "# Other\n\nShort.\n");
     await withClient(era, async (client) => {
       const read = async (args: Record<string, unknown>) =>
-        value((await client.callTool({ name: "outform_extract", arguments: args })) as CallToolResult)
-          .content as string;
+        value((await client.callTool({ name: "outform_extract", arguments: args })) as CallToolResult);
       await version("first");
-      expect(await read({ source: notes })).toContain("first ");
+      expect((await read({ source: notes })).content).toContain("first ");
       await version("second");
-      // A later page of the same source, format and language is the first extraction's.
-      expect(await read({ source: notes, offset: 30_000 })).toContain("first ");
+      // A later page of the same source and language is the first extraction's.
+      const md = await read({ source: notes, offset: 30_000 });
+      expect(md.content).toContain("first ");
+      // So is one in another format, rendered in that format: text has no Markdown header, so it is shorter and the
+      // same lines sit that many bytes earlier.
+      const txt = await read({ source: notes, offset: 30_000, format: "txt" });
+      expect(txt.content).toContain("first ");
+      expect(txt.of).toBeLessThan(md.of);
+      expect((await read({ source: notes, offset: 30_000 - (md.of - txt.of), format: "txt" })).content).toBe(
+        md.content,
+      );
       // A first page always extracts again, and is then kept.
-      expect(await read({ source: notes })).toContain("second ");
+      expect((await read({ source: notes })).content).toContain("second ");
       await version("third");
-      expect(await read({ source: notes, offset: 30_000 })).toContain("second ");
+      expect((await read({ source: notes, offset: 30_000 })).content).toContain("second ");
+      // Another language extracts again, and is then kept for any format.
+      expect((await read({ source: notes, offset: 30_000, lang: "es" })).content).toContain("third ");
+      await version("fourth");
+      expect((await read({ source: notes, offset: 30_000, lang: "es", format: "txt" })).content).toContain("third ");
       // Another source replaces the kept extraction.
       await read({ source: other });
-      expect(await read({ source: notes, offset: 30_000 })).toContain("third ");
-      // So does another format or language.
-      await version("fourth");
-      expect(await read({ source: notes, offset: 30_000, format: "txt" })).toContain("fourth ");
+      expect((await read({ source: notes, offset: 30_000, lang: "es" })).content).toContain("fourth ");
       await version("fifth");
-      expect(await read({ source: notes, offset: 30_000, format: "txt", lang: "es" })).toContain("fifth ");
-      await version("sixth");
-      expect(await read({ source: notes, offset: 30_000, format: "txt", lang: "es" })).toContain("fifth ");
       // After five minutes it extracts again.
       const later = Date.now() + 5 * 60_000 + 1000;
       const clock = spyOn(Date, "now").mockReturnValue(later);
       try {
-        expect(await read({ source: notes, offset: 30_000, format: "txt", lang: "es" })).toContain("sixth ");
+        expect((await read({ source: notes, offset: 30_000, lang: "es" })).content).toContain("fifth ");
       } finally {
         clock.mockRestore();
       }

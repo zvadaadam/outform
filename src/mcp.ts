@@ -25,7 +25,7 @@ const INSTRUCTIONS =
 
 /** An answer carries at most this many bytes of UTF-8 content. */
 const PAGE_BYTES = 24 * 1024;
-/** How long an extraction serves later pages of the same source, format and language. */
+/** How long an extraction serves later pages of the same source and language, in any format. */
 const KEPT_MS = 5 * 60_000;
 
 const extractInput = z.strictObject({
@@ -155,9 +155,10 @@ function downloadLogger(context: ServerContext): ExtractLogger {
 
 export function createOutformMcpServer(skills: SkillCatalog): McpServer {
   const server = new McpServer({ name: "outform", version: packageJson.version }, { instructions: INSTRUCTIONS });
-  // The last extraction, rendered: later pages of it are read from here rather than by extracting again, which for a
-  // video reruns yt-dlp and possibly Whisper. One entry; any other source, format or language replaces it.
-  let kept: { key: string; at: number; result: ExtractResult; text: string } | undefined;
+  // The last extraction, by source and language: later pages in any format are rendered from it rather than by
+  // extracting again, which for a video reruns yt-dlp and possibly Whisper. One entry; any other source or language
+  // replaces it.
+  let kept: { key: string; at: number; result: ExtractResult } | undefined;
 
   server.registerTool(
     "outform_extract",
@@ -173,7 +174,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
       if (isFailure(args)) return args;
       if (!webUrl(args.source) && !isAbsolute(args.source))
         return failure(invalidOptionsIssue(`Use a link or an absolute path, not ${args.source}.`));
-      const key = JSON.stringify([args.source, args.format, args.lang ?? "en"]);
+      const key = JSON.stringify([args.source, args.lang ?? "en"]);
       const offset = args.offset ?? 0;
       try {
         // A first page always extracts again.
@@ -183,10 +184,10 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
             signal: context.mcpReq.signal,
             logger: createStderrLogger(),
           });
-          kept = { key, at: Date.now(), result, text: render(result, args.format) };
+          kept = { key, at: Date.now(), result };
         }
-        const { result, text } = kept;
-        const { content, start, end, of } = page(text, offset);
+        const { result } = kept;
+        const { content, start, end, of } = page(render(result, args.format), offset);
         const next = end < of ? end : null;
         return answer({
           summary:
