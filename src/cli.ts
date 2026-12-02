@@ -32,7 +32,7 @@ const { version } = packageJson;
 const MCP_HELP = `
 MCP server:
   outform mcp serves three tools to an agent host over stdio:
-    outform_extract   read a link or a local file, in pages of up to 24 KB
+    outform_extract   read a public link or a local file, in pages of up to 24 KB
     outform_download  save a public post's media as files, under ~/Downloads/Outform by default
     outform_feedback  tell the Outform team what was broken, confusing or notably good
   It also serves the outform and outform-feedback skills, at skill://<name>/SKILL.md.

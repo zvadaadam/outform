@@ -328,7 +328,7 @@ cp -r node_modules/outform/skills/outform .claude/skills/outform
 
 `outform mcp` serves outform to an agent host over MCP on stdio, with three tools:
 
-- `outform_extract` reads a link or a local file, given by absolute path, as Markdown, text or JSON. A long result comes in pages of at most 24 KB: call again with `offset` set to the answer's `next` until `next` is null. A `json` page alone is not valid JSON; join the pages before parsing.
+- `outform_extract` reads a public link or a local file, given by absolute path, as Markdown, text or JSON; links to local or private network addresses are refused. A long result comes in pages of at most 24 KB: call again with `offset` set to the answer's `next` until `next` is null. A `json` page alone is not valid JSON; join the pages before parsing.
 - `outform_download` saves a public post's videos, audio or images in a new folder under `~/Downloads/Outform`, or under an absolute `directory`, and answers each file's absolute path. `audio` and `resolution` work as `--audio` and `--resolution` do for `outform download`; `maxItems` refuses a post with more items than that.
 - `outform_feedback` sends feedback to the Outform team, as `outform feedback` does.
 
@@ -387,6 +387,8 @@ const installPlan = await getInstallPlan("youtube");
 - `markdown` for AI-ready Markdown
 - `text` for plain text
 - `json` for structured data
+
+Pass `publicOnly: true` (to `extract` or `inspect`) to refuse links that lead to a local or private network address, as the MCP server does, when the link comes from someone else, such as an agent.
 
 `inspect(source, options?)` returns a preflight result:
 

@@ -106,7 +106,10 @@ async function fixture(html = page(), failure = "") {
     preload,
     `import { mock } from "bun:test";
     import { appendFileSync } from "node:fs";
-    mock.module(${JSON.stringify(resolve("src/utils/public-fetch.ts"))}, () => ({ publicFetch: async (input) => {
+    mock.module(${JSON.stringify(resolve("src/utils/public-fetch.ts"))}, () => ({
+      // The module also exports fetchLink, which web pages and PDFs use; here it is a plain fetch.
+      fetchLink: (url, { headers, signal }) => globalThis.fetch(url, { headers, redirect: "follow", signal }),
+      publicFetch: async (input) => {
       const url = String(input); appendFileSync(${JSON.stringify(calls)}, JSON.stringify(url) + "\\n");
       const failure = ${JSON.stringify(failure)};
       if (url.includes("/embed/")) return new Response(${JSON.stringify(html)});

@@ -41,10 +41,10 @@ export function isPublicAddress(address: string): boolean {
 }
 
 const blocked = () =>
-  new Error("The media URL points to a private or reserved network address. Only public media servers are allowed.");
+  new Error("The link leads to a private or reserved network address. Only public servers are allowed.");
 
 /**
- * GET a public media resource, validating DNS at connection time and every redirect. With `redirect: "manual"` a
+ * GET a public resource, validating DNS at connection time and every redirect. With `redirect: "manual"` a
  * redirect is answered as it is (its status and `location`), so a caller can decide whether to request the next address.
  */
 export async function publicFetch(
@@ -54,7 +54,7 @@ export async function publicFetch(
   let url = new URL(input);
   for (let redirects = 0; redirects <= 5; redirects++) {
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
-      throw new Error("Media URLs must use HTTP(S) without embedded credentials.");
+      throw new Error("Links must use HTTP(S) without embedded credentials.");
     const hostname = url.hostname.replace(/^\[|\]$/g, "");
     if (isIP(hostname) && !isPublicAddress(hostname)) throw blocked();
     const addresses = isIP(hostname)
@@ -124,5 +124,16 @@ export async function publicFetch(
       headers,
     });
   }
-  throw new Error("The media server redirected too many times. Retry the original post URL later.");
+  throw new Error("The server redirected too many times. Retry the original link later.");
+}
+
+/** GET a link: with `publicOnly` through {@link publicFetch}, otherwise with a plain `fetch` that follows redirects. */
+export function fetchLink(
+  url: string,
+  options: { headers: Record<string, string>; signal: AbortSignal; publicOnly?: boolean },
+): Promise<Response> {
+  const { headers, signal } = options;
+  return options.publicOnly
+    ? publicFetch(url, { headers, signal })
+    : fetch(url, { headers, redirect: "follow", signal });
 }

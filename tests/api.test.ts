@@ -1,4 +1,7 @@
 import { describe, test, expect } from "bun:test";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extract } from "../src/api";
 
 const NO_TOOLS_ENV = { PATH: "/tmp/outform-no-tools" };
 const NO_CAPABILITIES_ENV = {
@@ -39,6 +42,32 @@ describe("JS API", () => {
     expect(result.type).toBe("web");
     expect(result.markdown).toContain("We planted carrots and beans");
     expect(result.issues).toEqual([]);
+  });
+
+  test("extract() with publicOnly refuses a local link without a request; without it, reads it", async () => {
+    // A local page that counts what reaches it.
+    let requests = 0;
+    const server = createServer((_request, response) => {
+      requests++;
+      response
+        .writeHead(200, { "content-type": "text/html" })
+        .end(
+          "<html><head><title>Local page</title></head><body><article><p>Served on this machine.</p></article></body></html>",
+        );
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/page`;
+    try {
+      await expect(extract(url, { publicOnly: true })).rejects.toThrow("private or reserved network address");
+      expect(requests).toBe(0);
+      // Without the flag, as for the CLI, the same link is read.
+      const result = await extract(url);
+      expect(result.type).toBe("web");
+      expect(result.markdown).toContain("Served on this machine.");
+      expect(requests).toBeGreaterThan(0);
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
   });
 
   test("extract() returns an agent-friendly result and stays quiet by default", async () => {

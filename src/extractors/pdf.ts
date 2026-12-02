@@ -1,6 +1,7 @@
 import { logProgress, type ExtractLogger } from "../utils/log";
 import { spin } from "../utils/spinner";
 import { friendlyFetchError } from "../utils/fetch-error";
+import { fetchLink } from "../utils/public-fetch";
 import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { isValidUrl } from "../utils/url";
@@ -73,7 +74,12 @@ export interface PdfResult {
   content: string;
 }
 
-export async function extractPdf(source: string, logger?: ExtractLogger, signal?: AbortSignal): Promise<PdfResult> {
+export async function extractPdf(
+  source: string,
+  logger?: ExtractLogger,
+  signal?: AbortSignal,
+  publicOnly = false,
+): Promise<PdfResult> {
   const remote = isValidUrl(source);
   const s = spin(remote ? "Downloading PDF..." : "Reading PDF...", logger);
 
@@ -81,14 +87,14 @@ export async function extractPdf(source: string, logger?: ExtractLogger, signal?
   if (remote) {
     let response: Response;
     try {
-      response = await fetch(source, {
+      response = await fetchLink(source, {
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
           Accept: "application/pdf,*/*",
         },
-        redirect: "follow",
         signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]),
+        publicOnly,
       });
     } catch (e: any) {
       s.stop("Download failed");

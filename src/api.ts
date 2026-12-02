@@ -34,6 +34,7 @@ import {
   type OutformIssue,
 } from "./errors";
 import { silentLogger, logError, type ExtractLogger } from "./utils/log";
+import { fetchLink } from "./utils/public-fetch";
 
 export type ExtractFormat = "md" | "txt" | "json";
 export type ExtractProvider = "claude" | "codex" | "none";
@@ -47,12 +48,22 @@ export interface ExtractOptions {
   logger?: ExtractLogger;
   /** Stops the extraction, including a long audio transcription; it then rejects with "Extraction cancelled." */
   signal?: AbortSignal;
+  /**
+   * Refuse links that lead to a private or local network address. For a caller that passes on links it did not
+   * choose, such as an agent.
+   */
+  publicOnly?: boolean;
 }
 
 export interface InspectOptions {
   chapters?: boolean;
   provider?: ExtractProvider;
   urlType?: UrlType;
+  /**
+   * Refuse links that lead to a private or local network address. For a caller that passes on links it did not
+   * choose, such as an agent.
+   */
+  publicOnly?: boolean;
 }
 
 export interface InspectCapability {
@@ -102,7 +113,7 @@ const PROBE_HEADERS = {
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 };
 
-export async function resolveUrlType(url: string): Promise<UrlType> {
+export async function resolveUrlType(url: string, publicOnly = false): Promise<UrlType> {
   let urlType = detectUrlType(url);
 
   if (urlType !== "web" || !isValidUrl(url)) {
@@ -112,22 +123,28 @@ export async function resolveUrlType(url: string): Promise<UrlType> {
   try {
     let contentType: string | null = null;
 
-    try {
-      const headResp = await fetch(url, {
-        method: "HEAD",
-        headers: PROBE_HEADERS,
-        redirect: "follow",
-        signal: AbortSignal.timeout(5_000),
-      });
-      contentType = headResp.headers.get("content-type");
-    } catch {
-      const getResp = await fetch(url, {
-        method: "GET",
-        headers: PROBE_HEADERS,
-        redirect: "follow",
-        signal: AbortSignal.timeout(5_000),
-      });
-      contentType = getResp.headers.get("content-type");
+    if (publicOnly) {
+      const response = await fetchLink(url, { headers: PROBE_HEADERS, signal: AbortSignal.timeout(5_000), publicOnly });
+      await response.body?.cancel();
+      contentType = response.headers.get("content-type");
+    } else {
+      try {
+        const headResp = await fetch(url, {
+          method: "HEAD",
+          headers: PROBE_HEADERS,
+          redirect: "follow",
+          signal: AbortSignal.timeout(5_000),
+        });
+        contentType = headResp.headers.get("content-type");
+      } catch {
+        const getResp = await fetch(url, {
+          method: "GET",
+          headers: PROBE_HEADERS,
+          redirect: "follow",
+          signal: AbortSignal.timeout(5_000),
+        });
+        contentType = getResp.headers.get("content-type");
+      }
     }
 
     if (contentType?.includes("application/pdf")) {
@@ -223,7 +240,7 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
     };
   }
 
-  const urlType = options.urlType ?? (await resolveUrlType(url));
+  const urlType = options.urlType ?? (await resolveUrlType(url, options.publicOnly));
   const chaptersRequested = options.chapters ?? false;
   const provider = options.provider ?? "auto";
   if (urlType === "media") {
@@ -372,7 +389,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
       case "media":
         return mediaExtractResult(url, await extractMedia(url, logger, signal));
       case "web": {
-        const result = await extractWeb(url, logger, signal);
+        const result = await extractWeb(url, logger, signal, options.publicOnly);
         const json = buildWebJson(result);
 
         return {
@@ -419,7 +436,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
         };
       }
       case "pdf": {
-        const result = await extractPdf(url, logger, signal);
+        const result = await extractPdf(url, logger, signal, options.publicOnly);
         const json = buildPdfJson(result);
 
         return {

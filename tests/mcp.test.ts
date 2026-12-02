@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -222,7 +224,7 @@ describe("outform mcp", () => {
   });
 
   test.each([
-    ["outform_extract", { source: "https://example.com", formt: "md" }, "source, format, lang, offset"],
+    ["outform_extract", { source: "https://outform.invalid/page", formt: "md" }, "source, format, lang, offset"],
     ["outform_download", { url: post, output: "/tmp" }, "url, directory, audio, resolution, maxItems"],
     [
       "outform_feedback",
@@ -271,6 +273,38 @@ describe("outform mcp", () => {
           error: { code: "INVALID_OPTIONS", message },
         });
     });
+  });
+
+  test("extract refuses a link to a local network address, without a request", async () => {
+    // A local page that counts what reaches it.
+    let requests = 0;
+    const server = createServer((_request, response) => {
+      requests++;
+      response.writeHead(200, { "content-type": "text/html" }).end("<title>Local</title><p>Private.</p>");
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as AddressInfo;
+    try {
+      await withClient("legacy", async (client) => {
+        for (const host of ["127.0.0.1", "localhost"]) {
+          const result = (await client.callTool({
+            name: "outform_extract",
+            arguments: { source: `http://${host}:${port}/page` },
+          })) as CallToolResult;
+          expect(result.isError).toBe(true);
+          expect(value(result)).toEqual({
+            ok: false,
+            error: {
+              code: "EXTRACTION_FAILED",
+              message: expect.stringContaining("private or reserved network address"),
+            },
+          });
+        }
+      });
+      expect(requests).toBe(0);
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
   });
 
   test("extract answers a long file in pages of at most 24 KB, cut between characters", async () => {

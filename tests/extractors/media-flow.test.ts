@@ -63,7 +63,10 @@ async function fixture(entries: unknown[], videoTools = false, metadataOverrides
     `import { mock } from "bun:test";
     // A clock that advances one second at each reading, so progress timing needs no real waits.
     if (process.env.OUTFORM_TEST_CLOCK) { let now = 0; Date.now = () => (now += 1000); }
-    mock.module(${JSON.stringify(resolve("src/utils/public-fetch.ts"))}, () => ({ publicFetch: async (url, options) => {
+    mock.module(${JSON.stringify(resolve("src/utils/public-fetch.ts"))}, () => ({
+      // The module also exports fetchLink, which web pages and PDFs use; here it is a plain fetch.
+      fetchLink: (url, { headers, signal }) => globalThis.fetch(url, { headers, redirect: "follow", signal }),
+      publicFetch: async (url, options) => {
       if (options.redirect === "manual") {
         const calls = process.env.OUTFORM_TEST_SHARE_CALLS;
         if (calls) require("node:fs").appendFileSync(calls, String(url) + " " + JSON.stringify(options.headers) + "\\n");

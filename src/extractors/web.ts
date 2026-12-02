@@ -4,6 +4,7 @@ import TurndownService from "turndown";
 import { logProgress, type ExtractLogger } from "../utils/log";
 import { spin } from "../utils/spinner";
 import { friendlyFetchError } from "../utils/fetch-error";
+import { fetchLink } from "../utils/public-fetch";
 import { readFile } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import { isValidUrl } from "../utils/url";
@@ -17,7 +18,12 @@ export interface WebResult {
   excerpt: string | null;
 }
 
-export async function extractWeb(source: string, logger?: ExtractLogger, signal?: AbortSignal): Promise<WebResult> {
+export async function extractWeb(
+  source: string,
+  logger?: ExtractLogger,
+  signal?: AbortSignal,
+  publicOnly = false,
+): Promise<WebResult> {
   const remote = isValidUrl(source);
   const s = spin(remote ? "Fetching page..." : "Reading file...", logger);
 
@@ -26,14 +32,14 @@ export async function extractWeb(source: string, logger?: ExtractLogger, signal?
   if (remote) {
     let response: Response;
     try {
-      response = await fetch(source, {
+      response = await fetchLink(source, {
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
           Accept: "text/html,application/xhtml+xml",
         },
-        redirect: "follow",
         signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
+        publicOnly,
       });
     } catch (e: any) {
       s.stop("Fetch failed");

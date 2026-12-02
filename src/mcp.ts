@@ -29,7 +29,12 @@ const PAGE_BYTES = 24 * 1024;
 const KEPT_MS = 5 * 60_000;
 
 const extractInput = z.strictObject({
-  source: z.string().min(1).describe("A link, or an absolute path to a local PDF, HTML, Markdown or text file"),
+  source: z
+    .string()
+    .min(1)
+    .describe(
+      "A public link, or an absolute path to a local PDF, HTML, Markdown or text file. Links to local or private network addresses are refused.",
+    ),
   format: z.enum(["md", "txt", "json"]).default("md").describe("Markdown (default), plain text or JSON"),
   lang: z.string().min(1).optional().describe("YouTube caption language, such as en or es (default en)"),
   offset: z.number().int().min(0).optional().describe("Where the page starts, in bytes: the previous answer's next"),
@@ -183,6 +188,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
             ...(args.lang ? { lang: args.lang } : {}),
             signal: context.mcpReq.signal,
             logger: createStderrLogger(),
+            publicOnly: true,
           });
           kept = { key, at: Date.now(), result };
         }
