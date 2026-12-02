@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="Outform logo" width="64" height="64">
+
 # outform
 
 `outform` is curl for AI-ready content.
