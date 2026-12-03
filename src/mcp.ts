@@ -135,14 +135,18 @@ function page(text: string, offset: number) {
   return { content: bytes.subarray(start, end).toString("utf8"), start, end, of: bytes.length };
 }
 
+/** The server's log is lines on stderr, never a terminal's spinner, even when a host lets it inherit one. */
+const stderrLines = () => createStderrLogger({ write: (chunk) => process.stderr.write(chunk), isTTY: false });
+
 /**
  * Logs to stderr and, when the caller sent a progress token, sends each progress line as a notification out of 100
  * that only increases, at the pace the reporter sends percent lines (at most once a second). A percent counts across
- * the post's items, stopping at 99 so that a step after the last item still has a value; a line without one (reading
- * the post, an item's start, a conversion) is one above the last value sent, or the item's start if that is higher.
+ * the post's items, stopping at 98; a line without one (reading the post, an item's start, a conversion) is one above
+ * the last value sent, or the item's start if that is higher, stopping at 99. So 100 is never sent before the call's
+ * answer.
  */
 function downloadLogger(context: ServerContext): ExtractLogger {
-  const stderr = createStderrLogger();
+  const stderr = stderrLines();
   const progressToken = context.mcpReq._meta?.progressToken;
   if (progressToken === undefined) return stderr;
   let sent = -1;
@@ -152,9 +156,9 @@ function downloadLogger(context: ServerContext): ExtractLogger {
       stderr.progress?.(message);
       const progress =
         position?.percent === undefined
-          ? Math.max(sent + 1, position ? Math.floor(((position.item - 1) / position.items) * 100) : 0)
-          : Math.min(99, Math.floor(((position.item - 1 + position.percent / 100) / position.items) * 100));
-      if (progress <= sent || progress > 100) return;
+          ? Math.min(99, Math.max(sent + 1, position ? Math.floor(((position.item - 1) / position.items) * 100) : 0))
+          : Math.min(98, Math.floor(((position.item - 1 + position.percent / 100) / position.items) * 100));
+      if (progress <= sent) return;
       sent = progress;
       context.mcpReq
         .notify({ method: "notifications/progress", params: { progressToken, progress, total: 100, message } })
@@ -198,7 +202,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
           const result = await extract(args.source, {
             ...(args.lang ? { lang: args.lang } : {}),
             signal: context.mcpReq.signal,
-            logger: createStderrLogger(),
+            logger: stderrLines(),
             publicOnly: true,
           });
           kept = { key, at: Date.now(), result };

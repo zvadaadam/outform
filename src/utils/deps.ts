@@ -256,9 +256,11 @@ function probeTools(dependencies: Dependency[], provided: ReturnType<typeof prov
     dependencies.map(async (dep): Promise<ToolStatus> => {
       const commands = [dep.command, ...(dep.altCommands ?? [])];
       const results = await Promise.all(commands.map((command) => hasCommand(command)));
+      // A provided pair counts only when both of its programs can run.
+      const pair = dep.id === "ffmpeg" && provided ? await hasCommand("ffprobe") : true;
       return {
         ...dep,
-        found: results.some(Boolean),
+        found: results.some(Boolean) && pair,
         ...(dep.id === "ffmpeg" && provided ? { provided } : {}),
       };
     }),

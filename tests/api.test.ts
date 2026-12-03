@@ -70,6 +70,29 @@ describe("JS API", () => {
     }
   });
 
+  test("extract() cancelled before its readiness check rejects as cancelled, without a request", async () => {
+    // A local page that counts what reaches it.
+    let requests = 0;
+    const server = createServer((_request, response) => {
+      requests++;
+      response.writeHead(200, { "content-type": "text/html" }).end("<html><body><p>Local.</p></body></html>");
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/page`;
+    const signal = AbortSignal.abort();
+    try {
+      await expect(extract(url, { signal })).rejects.toMatchObject({
+        code: "EXTRACTION_FAILED",
+        message: "Extraction cancelled.",
+      });
+      expect(requests).toBe(0);
+      // A source that is not ready also rejects as cancelled, not with its own issue.
+      await expect(extract("not a link or a file", { signal })).rejects.toThrow("Extraction cancelled.");
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+  });
+
   test("extract() returns an agent-friendly result and stays quiet by default", async () => {
     const script = `
       import { extract } from "./src/index.ts";

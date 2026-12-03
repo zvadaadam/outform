@@ -432,6 +432,24 @@ describe("outform mcp", () => {
     });
   });
 
+  test("extract logs plain lines, never a spinner, even when stderr is a terminal", async () => {
+    const root = await folder("tty");
+    const file = join(root, "short.md");
+    await writeFile(file, "# Short\n\nOne line.\n");
+    const isTTY = Object.getOwnPropertyDescriptor(process.stderr, "isTTY");
+    Object.defineProperty(process.stderr, "isTTY", { value: true, configurable: true });
+    try {
+      await withClient("legacy", async (client) => {
+        value((await client.callTool({ name: "outform_extract", arguments: { source: file } })) as CallToolResult);
+      });
+    } finally {
+      if (isTTY) Object.defineProperty(process.stderr, "isTTY", isTTY);
+      else delete (process.stderr as { isTTY?: boolean }).isTTY;
+    }
+    expect(stderr).toContain("  → Reading file...\n");
+    expect(stderr).not.toContain("\r");
+  });
+
   test("extract answers a short source whole", async () => {
     const root = await folder("short");
     const file = join(root, "short.md");
@@ -547,8 +565,8 @@ printf ready > "$OUTFORM_TEST_READY"
     } finally {
       clock.mockRestore();
     }
-    // Reading the post and each item's start are one above the last value; the last item's 100% shows as 99.
-    expect(updates.map((update) => update.progress)).toEqual([0, 1, 12, 25, 37, 50, 51, 62, 75, 87, 99]);
+    // Reading the post and each item's start are one above the last value; the last item's 100% shows as 98.
+    expect(updates.map((update) => update.progress)).toEqual([0, 1, 12, 25, 37, 50, 51, 62, 75, 87, 98]);
     expect(updates.every((update) => update.total === 100)).toBe(true);
     expect(updates.slice(0, 3).map((update) => update.message)).toEqual([
       "Reading public instagram media...",
@@ -560,6 +578,7 @@ printf ready > "$OUTFORM_TEST_READY"
 
   test("a step without a percent after the last item still reaches the host, one above the last value", async () => {
     // MP3 export prepares the audio after the download; the stand-in FFmpeg then refuses, which this test ignores.
+    // A percent stops at 98 and a step at 99, so 100 is never sent while the step still runs.
     await postWithVideos(["one"]);
     const directory = await folder("steps");
     let now = 0;
@@ -581,8 +600,8 @@ printf ready > "$OUTFORM_TEST_READY"
       [25, "Downloading video 1/1... 25%"],
       [50, "Downloading video 1/1... 50%"],
       [75, "Downloading video 1/1... 75%"],
-      [99, "Downloading video 1/1... 100%"],
-      [100, "Preparing MP3 audio..."],
+      [98, "Downloading video 1/1... 100%"],
+      [99, "Preparing MP3 audio..."],
     ]);
   });
 

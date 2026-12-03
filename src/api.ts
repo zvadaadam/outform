@@ -48,7 +48,8 @@ export interface ExtractOptions {
   logger?: ExtractLogger;
   /**
    * Stops the extraction's requests and tools, including a long audio transcription; it then rejects with "Extraction
-   * cancelled." The readiness check before them and chapter generation are not interrupted.
+   * cancelled." The readiness check and chapter generation are not interrupted, but a call cancelled before or during the
+   * readiness check rejects the same way once it returns.
    */
   signal?: AbortSignal;
   /**
@@ -376,7 +377,11 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
 }
 
 export async function extract(url: string, options: ExtractOptions = {}): Promise<ExtractResult> {
+  const cancelled = () =>
+    new OutformError({ code: "EXTRACTION_FAILED", message: "Extraction cancelled.", url, capability: "input" });
+  if (options.signal?.aborted) throw cancelled();
   const inspection = await inspect(url, options);
+  if (options.signal?.aborted) throw cancelled();
   if (!inspection.ready) {
     throw new OutformError(inspection.issues[0]!);
   }

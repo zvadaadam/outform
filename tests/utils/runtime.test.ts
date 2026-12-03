@@ -162,6 +162,16 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
     );
   });
 
+  test("doctor does not call a provided pair found when its FFprobe path is missing", async () => {
+    const ffmpeg = join(root, "app", "bin", "media-encoder");
+    await executable(ffmpeg, 'echo "ffmpeg version 9.0 provided"');
+    process.env.OUTFORM_FFMPEG = ffmpeg;
+    process.env.OUTFORM_FFPROBE = join(root, "missing", "ffprobe");
+    const report = await probeEnvironment();
+    expect(report.tools.find((tool) => tool.id === "ffmpeg")?.found).toBe(false);
+    expect(formatDoctorReport(report)).not.toContain("✓ provided");
+  });
+
   test.skipIf(process.platform !== "darwin")(
     "macOS installs the pinned jellyfin-ffmpeg archive and records its two executables",
     async () => {

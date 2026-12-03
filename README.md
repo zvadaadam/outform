@@ -342,6 +342,8 @@ cp -r node_modules/outform/skills/outform .claude/skills/outform
 - `outform_download` saves a public post's videos, audio or images in a new folder under `~/Downloads/Outform`, or under an absolute `directory`, and answers each file's absolute path. `audio` and `resolution` work as `--audio` and `--resolution` do for `outform download`; `maxItems` refuses a post with more items to save than that.
 - `outform_feedback` sends feedback to the Outform team, as `outform feedback` does.
 
+Video and social links are read from their platform by yt-dlp, kept to the sites it has an extractor for; yt-dlp's own requests to those sites are not address-checked.
+
 It also serves the `outform` and `outform-feedback` skills through the MCP Skills extension, and as `skill://` resources for hosts without it.
 
 Add it to a host:
