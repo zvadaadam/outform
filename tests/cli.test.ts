@@ -569,7 +569,13 @@ describe("managed setup", () => {
     const fakeTools = await createFakeToolPath(["tar", "xz"]);
     try {
       const result = await collect(
-        run(["install", "whisper", "--dry-run", "--json"], { ...NO_TOOLS_ENV, PATH: fakeTools.path }),
+        // Without a provided FFmpeg pair, whatever the caller's environment holds.
+        run(["install", "whisper", "--dry-run", "--json"], {
+          ...NO_TOOLS_ENV,
+          PATH: fakeTools.path,
+          OUTFORM_FFMPEG: "",
+          OUTFORM_FFPROBE: "",
+        }),
       );
       expect(result.exitCode).toBe(0);
       const plans = JSON.parse(result.stdout).plans;

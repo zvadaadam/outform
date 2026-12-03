@@ -1,6 +1,9 @@
 import { describe, test, expect } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { extract } from "../src/api";
 
 const NO_TOOLS_ENV = { PATH: "/tmp/outform-no-tools" };
@@ -23,6 +26,28 @@ async function collect(proc: ReturnType<typeof Bun.spawn>) {
   const stderr = await new Response(proc.stderr as ReadableStream).text();
   const exitCode = await proc.exited;
   return { stdout, stderr, exitCode };
+}
+
+/** The smallest one-page PDF with `text` on it, with a correct cross-reference table. */
+function pdf(text: string) {
+  const stream = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = body.length;
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  body += offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  return body + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 }
 
 describe("JS API", () => {
@@ -90,6 +115,28 @@ describe("JS API", () => {
       await expect(extract("not a link or a file", { signal })).rejects.toThrow("Extraction cancelled.");
     } finally {
       await new Promise((done) => server.close(done));
+    }
+  });
+
+  test("extract() cancelled while a PDF's text is extracted rejects as cancelled", async () => {
+    const root = await mkdtemp(join(tmpdir(), "outform-pdf-cancel-"));
+    try {
+      const file = join(root, "small.pdf");
+      await writeFile(file, pdf("Hello from a small PDF"));
+      // The logger cancels at the line logged just before parsing.
+      const controller = new AbortController();
+      const logger = {
+        progress: (message: string) => {
+          if (message === "Extracting text from PDF...") controller.abort();
+        },
+      };
+      await expect(extract(file, { signal: controller.signal, logger })).rejects.toMatchObject({
+        message: "Extraction cancelled.",
+      });
+      // Without a cancel the same file is read.
+      expect((await extract(file)).text).toContain("Hello from a small PDF");
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 

@@ -317,7 +317,14 @@ async function saveMedia(
         asset.height = converted.artifact.height;
         asset.duration = converted.artifact.duration;
         file = converted.file;
-      } else asset.artifact = await verifyMediaFile(file, asset.kind, url, options, options.signal, canProbe);
+      } else {
+        asset.artifact = await verifyMediaFile(file, asset.kind, url, options, options.signal, canProbe);
+        // The details describe the best rendition; a resolution limit can save a smaller one.
+        if (asset.kind === "video" && asset.artifact.width && asset.artifact.height) {
+          asset.width = asset.artifact.width;
+          asset.height = asset.artifact.height;
+        }
+      }
       options.signal.throwIfAborted();
       const destination = join(
         result.directory,

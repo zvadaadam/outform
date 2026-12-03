@@ -180,6 +180,43 @@ async function whisperStarts(tools: Awaited<ReturnType<typeof fixture>>) {
 }
 
 describe("YouTube extraction with owned tool fixtures", () => {
+  test("a failed metadata step stops its terminal spinner, so the process can exit", async () => {
+    const tools = await fixture();
+    // The stand-in's metadata call fails: it reads a file that does not exist.
+    const env = { ...tools.env, OUTFORM_TEST_METADATA: join(tools.root, "missing.json") };
+    const code = `
+      import { extract } from ${JSON.stringify(resolve("src/api.ts"))};
+      const frames = [];
+      const logger = { isTTY: true, raw: (chunk) => frames.push(chunk), progress: () => {} };
+      let message = "";
+      try { await extract(${JSON.stringify(source)}, { logger }); } catch (error) { message = error.message; }
+      const before = frames.length;
+      await new Promise((done) => setTimeout(done, 300));
+      process.stdout.write(JSON.stringify({ message, frames: before, later: frames.length - before }));
+    `;
+    const child = Bun.spawn([process.execPath, "--preload", tools.preload, "-e", code], {
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    // The child is stopped after 5 s if a spinner keeps it running.
+    const timer = setTimeout(() => child.kill(), 5000);
+    try {
+      const [stdout, , exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      const result = JSON.parse(stdout);
+      expect(result.message).not.toBe("");
+      expect(result.frames).toBeGreaterThan(0);
+      expect(result.later).toBe(0);
+      expect(exitCode).toBe(0);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   test.each([{ chapters: false }, { chapters: true }])(
     "source chapters survive CLI extraction with chapters=$chapters without invoking a provider",
     async ({ chapters }) => {

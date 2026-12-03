@@ -51,9 +51,15 @@ export async function extractWeb(
       throw new Error(`Failed to fetch ${source}: ${response.status} ${response.statusText}`);
     }
 
-    content = await response.text();
+    content = await response.text().catch((error: unknown) => {
+      s.stop("Read failed");
+      throw error;
+    });
   } else {
-    content = await readFile(source, { encoding: "utf8", signal });
+    content = await readFile(source, { encoding: "utf8", signal }).catch((error: unknown) => {
+      s.stop("Read failed");
+      throw error;
+    });
     normalizedSource = resolve(source);
   }
 

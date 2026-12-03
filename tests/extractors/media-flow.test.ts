@@ -625,6 +625,71 @@ describe("video size", () => {
     else expect(call).not.toContain("-S ");
   });
 
+  test("an original video saved under a resolution limit reports the saved file's size", async () => {
+    // Its own stand-ins: details for a 1080p video without --load-info-json, otherwise a small MP4; FFprobe reports
+    // the saved file as 640x360.
+    const tools = await createManagedTools(["yt-dlp", "ffmpeg", "ffprobe"], {
+      "yt-dlp": `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) shift; output="$1" ;;
+    --load-info-json) info=1 ;;
+  esac
+  shift
+done
+if [ -z "$info" ]; then exec /bin/cat "$OUTFORM_TEST_METADATA"; fi
+/bin/cp "$OUTFORM_TEST_CLIP" "$(/usr/bin/dirname "$output")/media.mp4"
+`,
+      ffprobe: `#!/bin/sh\n/bin/cat "$OUTFORM_TEST_PROBE"\n`,
+    });
+    roots.push(tools.root);
+    const [metadata, probe, clip] = ["source.json", "probe.json", "clip.mp4"].map((name) => join(tools.root, name));
+    const format = { url: "https://cdn.example/video.mp4", protocol: "https", vcodec: "h264", acodec: "aac" };
+    await writeFile(
+      metadata,
+      JSON.stringify({
+        id: "post",
+        title: "A video",
+        entries: [{ id: "one", width: 1920, height: 1080, formats: [format] }],
+      }),
+    );
+    await writeFile(
+      probe,
+      JSON.stringify({
+        streams: [
+          { index: 0, codec_type: "video", codec_name: "h264", width: 640, height: 360, duration: "2.0" },
+          { index: 1, codec_type: "audio", codec_name: "aac", duration: "2.0" },
+        ],
+        format: { format_name: "mov,mp4,m4a,3gp,3g2,mj2", duration: "2.0" },
+      }),
+    );
+    await writeFile(clip, Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(32)]));
+    const directory = join(tools.root, "downloads");
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { download } from './src/index.ts'; console.log(JSON.stringify((await download(${JSON.stringify(source)}, { directory: ${JSON.stringify(directory)}, format: "original", resolution: 360 })).json));`,
+      ],
+      {
+        env: {
+          ...process.env,
+          ...tools.env,
+          OUTFORM_TEST_METADATA: metadata,
+          OUTFORM_TEST_PROBE: probe,
+          OUTFORM_TEST_CLIP: clip,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(await child.exited, stderr).toBe(0);
+    const [item] = JSON.parse(stdout).media;
+    expect(item.file).toBeString();
+    expect(item).toMatchObject({ kind: "video", width: 640, height: 360 });
+  });
+
   test("API resolution sets the same cap", async () => {
     const f = await fixture(video, true);
     const result = await f.run([

@@ -430,6 +430,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
             result.issues.push(issue);
             logError(issue.message, logger);
           }
+          signal?.throwIfAborted();
         }
         const json = buildYouTubeJson(result);
 
@@ -446,6 +447,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
       }
       case "pdf": {
         const result = await extractPdf(url, logger, signal, options.publicOnly);
+        signal?.throwIfAborted();
         const json = buildPdfJson(result);
 
         return {

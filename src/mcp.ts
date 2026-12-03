@@ -169,9 +169,9 @@ function downloadLogger(context: ServerContext): ExtractLogger {
 
 export function createOutformMcpServer(skills: SkillCatalog): McpServer {
   const server = new McpServer({ name: "outform", version: packageJson.version }, { instructions: INSTRUCTIONS });
-  // The last first page's extraction, by source and language: later pages in any format are rendered from it, never
-  // from a new extraction, so joined pages are one version of the source. One entry; a first page of any other
-  // source or language replaces it. A later page with no matching entry is refused.
+  // The last first page's extraction, by source and language: pages read after one first page are rendered from that
+  // page's extraction, in any format, never from a new one. One entry; any first page replaces it, a second first page
+  // of the same source and language too. A later page with no matching entry is refused.
   let kept: { key: string; at: number; result: ExtractResult } | undefined;
 
   server.registerTool(

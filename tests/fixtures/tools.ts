@@ -14,7 +14,8 @@ const versions: Record<string, string> = {
 
 export async function createManagedTools(commands = Object.keys(versions), scripts: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), "outform-managed-fixture-"));
-  const env = { ...process.env, OUTFORM_TOOLS_DIR: root };
+  // Stand-ins go under the root even when the caller provides an FFmpeg pair, which must never be written over.
+  const env = { ...process.env, OUTFORM_TOOLS_DIR: root, OUTFORM_FFMPEG: "", OUTFORM_FFPROBE: "" };
   for (const command of commands) {
     const path = toolPath(command, env);
     await mkdir(dirname(path), { recursive: true });
@@ -38,7 +39,7 @@ export async function createManagedTools(commands = Object.keys(versions), scrip
   await writeFile(model, "explicit test model");
   return {
     root,
-    env: { OUTFORM_TOOLS_DIR: root, WHISPER_MODEL: model },
+    env: { OUTFORM_TOOLS_DIR: root, WHISPER_MODEL: model, OUTFORM_FFMPEG: "", OUTFORM_FFPROBE: "" },
     path: (command: string) => toolPath(command, env),
   };
 }

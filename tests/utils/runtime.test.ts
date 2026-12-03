@@ -16,6 +16,7 @@ import {
   waitForResult,
 } from "../../src/utils/process";
 import { getSetupPlans, installTargets } from "../../src/setup";
+import { createManagedTools } from "../fixtures/tools";
 
 // These executable fixtures exercise Unix process resolution; Windows binaries are covered by setup CI.
 describe.skipIf(process.platform === "win32")("owned extraction runtimes", () => {
@@ -160,6 +161,26 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
     expect(install.results[0]?.issue?.message).toContain(
       `OUTFORM_FFMPEG points to ${join(root, "missing", "ffmpeg")}, which is not an executable file`,
     );
+  });
+
+  test("the tool fixture never writes over a provided FFmpeg pair", async () => {
+    const [ffmpeg, ffprobe] = [join(root, "app", "ffmpeg"), join(root, "app", "ffprobe")];
+    await executable(ffmpeg, "exit 1");
+    await executable(ffprobe, "exit 2");
+    const before = [await readFile(ffmpeg, "utf8"), await readFile(ffprobe, "utf8")];
+    process.env.OUTFORM_FFMPEG = ffmpeg;
+    process.env.OUTFORM_FFPROBE = ffprobe;
+    const tools = await createManagedTools(["yt-dlp", "ffmpeg", "ffprobe"]);
+    try {
+      expect([await readFile(ffmpeg, "utf8"), await readFile(ffprobe, "utf8")]).toEqual(before);
+      for (const command of ["yt-dlp", "ffmpeg", "ffprobe"]) {
+        expect(tools.path(command).startsWith(`${tools.root}/`)).toBe(true);
+        expect(await readFile(tools.path(command), "utf8")).toStartWith("#!/bin/sh\nprintf");
+      }
+      expect(tools.env).toMatchObject({ OUTFORM_FFMPEG: "", OUTFORM_FFPROBE: "" });
+    } finally {
+      await rm(tools.root, { recursive: true, force: true });
+    }
   });
 
   test("doctor does not call a provided pair found when its FFprobe path is missing", async () => {

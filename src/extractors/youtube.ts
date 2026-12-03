@@ -68,15 +68,27 @@ export async function extractYouTube(
   await ensureYtDlp(url);
 
   let s = spin("Fetching video metadata...", logger);
-  const metadata = await fetchMetadata(url, signal);
+  let metadata: Record<string, unknown>;
+  try {
+    metadata = await fetchMetadata(url, signal);
+  } catch (error) {
+    s.stop("Metadata fetch failed");
+    throw error;
+  }
   s.stop("Metadata fetched");
 
   s = spin("Downloading captions...", logger);
-  let segments = await fetchCaptions(url, videoId, lang, signal);
-  signal?.throwIfAborted();
+  let segments: Awaited<ReturnType<typeof fetchCaptions>>;
+  try {
+    segments = await fetchCaptions(url, videoId, lang, signal);
+  } catch (error) {
+    s.stop("Caption download failed");
+    throw error;
+  }
   let transcriptSource: YouTubeResult["transcriptSource"] = segments?.length ? "captions" : null;
   const issues: OutformIssue[] = [];
   s.stop(segments?.length ? "Captions downloaded" : "No captions found");
+  signal?.throwIfAborted();
 
   if (!segments?.length) {
     logProgress("Attempting audio transcription fallback...", logger);
@@ -323,7 +335,10 @@ async function downloadAudio(
   );
 
   const { exitCode, stderr } = await waitForResult(proc);
-  signal?.throwIfAborted();
+  if (signal?.aborted) {
+    s.stop("Audio download cancelled");
+    signal.throwIfAborted();
+  }
   if (exitCode !== 0) {
     s.stop("Audio download failed");
     logError(`Failed to download audio: ${stderr.trim() || "unknown error"}`, logger);
@@ -352,7 +367,10 @@ async function transcribeWithWhisper(
   });
 
   const { stderr, exitCode } = await waitForResult(proc);
-  signal?.throwIfAborted();
+  if (signal?.aborted) {
+    s.stop("Transcription cancelled");
+    signal.throwIfAborted();
+  }
 
   if (exitCode !== 0) {
     s.stop("Transcription failed");

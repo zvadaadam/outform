@@ -116,9 +116,15 @@ export async function extractPdf(
       throw new Error(`URL does not appear to be a PDF. Content-Type: ${contentType}`);
     }
 
-    buffer = await response.arrayBuffer();
+    buffer = await response.arrayBuffer().catch((error: unknown) => {
+      s.stop("Read failed");
+      throw error;
+    });
   } else {
-    const file = await readFile(source, { signal });
+    const file = await readFile(source, { signal }).catch((error: unknown) => {
+      s.stop("Read failed");
+      throw error;
+    });
     buffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
   }
 
