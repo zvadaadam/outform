@@ -52,6 +52,7 @@ esac
 `;
 
 const transcriber = `#!/bin/sh
+printf '%s\\n' "$*" >> "$OUTFORM_TEST_WHISPER_STARTS"
 if [ "$1" = '--help' ]; then
   printf 'usage: whisper-cli --model --file --output-json --output-file\\n'
   exit 0
@@ -129,6 +130,8 @@ async function fixture(
       OUTFORM_TEST_WHISPER_JSON: whisperPath,
       OUTFORM_TEST_CALLS: join(tools.root, "calls.log"),
       OUTFORM_TEST_WHISPER_CALLS: join(tools.root, "whisper-calls.log"),
+      // Every start of the Whisper stand-in, --help included.
+      OUTFORM_TEST_WHISPER_STARTS: join(tools.root, "whisper-starts.log"),
       OUTFORM_TEST_PROVIDER_CALLED: join(tools.root, "provider-called"),
     },
   };
@@ -152,6 +155,28 @@ async function run(tools: Awaited<ReturnType<typeof fixture>>, chapters = false,
   expect(exitCode, stderr).toBe(0);
   const output = JSON.parse(stdout);
   return { data: cli ? output : output.json, result: cli ? undefined : output, stderr };
+}
+
+/** Runs `code` in a child with the fixture's tools and answers what it writes to stdout, parsed. */
+async function evaluate(tools: Awaited<ReturnType<typeof fixture>>, code: string) {
+  const child = Bun.spawn([process.execPath, "--preload", tools.preload, "-e", code], {
+    env: tools.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(exitCode, stderr).toBe(0);
+  return JSON.parse(stdout);
+}
+
+/** The arguments of each time the Whisper stand-in started. */
+async function whisperStarts(tools: Awaited<ReturnType<typeof fixture>>) {
+  const log = Bun.file(tools.env.OUTFORM_TEST_WHISPER_STARTS);
+  return (await log.exists()) ? (await log.text()).split("\n").filter(Boolean) : [];
 }
 
 describe("YouTube extraction with owned tool fixtures", () => {
@@ -246,6 +271,31 @@ describe("YouTube extraction with owned tool fixtures", () => {
     const whisperCalls = await readFile(tools.env.OUTFORM_TEST_WHISPER_CALLS, "utf8");
     expect(whisperCalls).toContain(`-m ${tools.env.WHISPER_MODEL}`);
     expect(whisperCalls).toContain("--output-json --output-file");
+    expect((await whisperStarts(tools)).some((args) => args.includes("--output-json"))).toBe(true);
+  });
+
+  test("an extraction that does not transcribe never starts whisper-cli", async () => {
+    const tools = await fixture({ whisper: true });
+    const { data } = await run(tools);
+    expect(data.transcriptSource).toBe("captions");
+    const file = join(tools.root, "notes.md");
+    await writeFile(file, "# Notes\n\nOne line.\n");
+    const page = await evaluate(
+      tools,
+      `import { extract } from ${JSON.stringify(resolve("src/api.ts"))}; process.stdout.write(JSON.stringify((await extract(${JSON.stringify(file)})).json));`,
+    );
+    expect(page.title).toBe("notes");
+    expect(await whisperStarts(tools)).toEqual([]);
+  });
+
+  test("doctor's probe still finds Whisper by starting it", async () => {
+    const tools = await fixture({ whisper: true });
+    const report = await evaluate(
+      tools,
+      `import { probeEnvironment } from ${JSON.stringify(resolve("src/utils/deps.ts"))}; process.stdout.write(JSON.stringify(await probeEnvironment()));`,
+    );
+    expect(report.tools.find((tool: { id: string }) => tool.id === "whisper").found).toBe(true);
+    expect(await whisperStarts(tools)).toContain("--help");
   });
 });
 

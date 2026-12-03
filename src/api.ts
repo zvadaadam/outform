@@ -24,7 +24,7 @@ import {
 import { detectProvider } from "./ai/provider";
 import { generateChapters } from "./ai/chapters";
 import { detectUrlType, mediaPlatform, isValidSource, isValidUrl, type UrlType } from "./utils/url";
-import { hasCommand, installHintsFor, probeEnvironment } from "./utils/deps";
+import { hasCommand, installHintsFor, probeExtraction, type ExtractionReport } from "./utils/deps";
 import {
   OutformError,
   invalidOptionsIssue,
@@ -157,12 +157,12 @@ export async function resolveUrlType(url: string, publicOnly = false): Promise<U
   return urlType;
 }
 
-function findTool(report: Awaited<ReturnType<typeof probeEnvironment>>, command: string): boolean {
+function findTool(report: ExtractionReport, command: string): boolean {
   return report.tools.find((tool) => tool.command === command)?.found ?? false;
 }
 
 function getAiIssue(
-  report: Awaited<ReturnType<typeof probeEnvironment>>,
+  report: ExtractionReport,
   provider: ExtractProvider | undefined,
   url: string,
   urlType: UrlType,
@@ -281,7 +281,7 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
       },
     };
   }
-  const report = await probeEnvironment();
+  const report = await probeExtraction();
   const issues: OutformIssue[] = [];
 
   let extractionCapability: InspectCapability;

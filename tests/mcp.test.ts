@@ -30,6 +30,8 @@ beforeEach(async () => {
   network = spyOn(globalThis, "fetch").mockImplementation((async (input: unknown) => {
     throw new Error(`The MCP tests make no network requests: ${String(input)}`);
   }) as unknown as typeof globalThis.fetch);
+  // No tools unless a test installs its own, whatever the machine running the tests has.
+  process.env.OUTFORM_TOOLS_DIR = await folder("tools");
   process.env.HIVENET_HOME = await folder("hivenet");
   process.env.DO_NOT_TRACK = "1";
 });
