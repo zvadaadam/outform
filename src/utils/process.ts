@@ -3,11 +3,32 @@ import { access, writeFile, readFile, mkdir, rename, stat, constants } from "nod
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import assets from "./tool-assets.json";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
+import { OutformError, invalidOptionsIssue } from "../errors";
 
 export function toolsDirectory(env: NodeJS.ProcessEnv = process.env): string {
   return env.OUTFORM_TOOLS_DIR || join(homedir(), ".local", "share", "outform", "tools");
+}
+
+/** FFmpeg and FFprobe supplied by the caller through OUTFORM_FFMPEG and OUTFORM_FFPROBE, or null. */
+export function providedFfmpeg(env: NodeJS.ProcessEnv = process.env): { ffmpeg: string; ffprobe: string } | null {
+  const ffmpeg = env.OUTFORM_FFMPEG;
+  const ffprobe = env.OUTFORM_FFPROBE;
+  if (!ffmpeg && !ffprobe) return null;
+  if (!ffmpeg || !ffprobe)
+    throw new OutformError(
+      invalidOptionsIssue(
+        `${ffmpeg ? "OUTFORM_FFMPEG" : "OUTFORM_FFPROBE"} is set without ${ffmpeg ? "OUTFORM_FFPROBE" : "OUTFORM_FFMPEG"}. Set both to absolute paths of executables, or neither.`,
+      ),
+    );
+  for (const [name, path] of [
+    ["OUTFORM_FFMPEG", ffmpeg],
+    ["OUTFORM_FFPROBE", ffprobe],
+  ])
+    if (!isAbsolute(path!))
+      throw new OutformError(invalidOptionsIssue(`${name} must be an absolute path to an executable: ${path}`));
+  return { ffmpeg, ffprobe };
 }
 
 const MANAGED_TOOLS = {
@@ -23,9 +44,10 @@ export type ManagedToolTarget = (typeof MANAGED_TOOLS)[keyof typeof MANAGED_TOOL
 
 function toolRelease(target: ManagedToolTarget) {
   if (target === "ffmpeg") {
-    const { linuxX64, ...release } = assets.ffmpeg;
+    const { linuxX64, darwin, ...release } = assets.ffmpeg;
     // Keep existing receipts valid on platforms whose binaries have not changed.
-    return process.platform === "linux" && process.arch === "x64" ? linuxX64 : release;
+    if (process.platform === "linux" && process.arch === "x64") return linuxX64;
+    return process.platform === "darwin" ? darwin : release;
   }
   if (target === "whisper" && process.platform === "linux") return assets.whisper.linux;
   if (target === "whisper" && process.platform === "darwin") return assets.whisper.homebrew;
@@ -45,11 +67,18 @@ export function managedToolDirectory(target: ManagedToolTarget, env: NodeJS.Proc
   return join(toolsDirectory(env), target, toolRelease(target).version, `${process.platform}-${process.arch}`);
 }
 
-export function toolPath(command: string, env: NodeJS.ProcessEnv = process.env): string {
+function managedToolPath(command: string, env: NodeJS.ProcessEnv = process.env): string {
   const target = managedToolTarget(command);
   const name = command.replace(/\.exe$/i, "") === "whisper-cpp" ? "whisper-cli" : command.replace(/\.exe$/i, "");
   const root = target ? managedToolDirectory(target, env) : toolsDirectory(env);
   return join(root, "bin", name + (process.platform === "win32" ? ".exe" : ""));
+}
+
+/** The executable outform runs for a tool: a caller-provided FFmpeg/FFprobe, or the managed installation. */
+export function toolPath(command: string, env: NodeJS.ProcessEnv = process.env): string {
+  const name = command.replace(/\.exe$/i, "");
+  const provided = name === "ffmpeg" || name === "ffprobe" ? providedFfmpeg(env) : null;
+  return provided ? provided[name as "ffmpeg" | "ffprobe"] : managedToolPath(command, env);
 }
 
 // Keep child tool discovery aligned with direct executable resolution.
@@ -154,7 +183,7 @@ export async function hasManagedTool(command: string): Promise<boolean> {
         return false;
     }
     for (const binary of installedFiles(target)) {
-      await access(toolPath(binary), process.platform === "win32" ? constants.F_OK : constants.X_OK);
+      await access(managedToolPath(binary), process.platform === "win32" ? constants.F_OK : constants.X_OK);
     }
     if (target === "whisper") await verifyWhisperExecutable();
     return true;

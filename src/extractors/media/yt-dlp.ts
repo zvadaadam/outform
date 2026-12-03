@@ -1,6 +1,7 @@
 import { writeFile, readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { spawn, toolPath, waitForResult } from "../../utils/process";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { collectText, spawn, toolPath } from "../../utils/process";
 import type { MediaPlatform } from "../../utils/url";
 import { mediaError, mediaSourceFailure, type OutformIssue } from "../../errors";
 import {
@@ -28,12 +29,63 @@ function thumbnail(info: Info): Info | undefined {
       (a, b) => (number(b.width) ?? 0) * (number(b.height) ?? 0) - (number(a.width) ?? 0) * (number(a.height) ?? 0),
     )[0];
 }
+const PROGRESS = "[outform-progress]";
+const PROGRESS_TEMPLATE = `download:${PROGRESS} %(progress.status)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.fragment_index)s %(progress.fragment_count)s %(info.format_id)s`;
+
+/**
+ * Read yt-dlp's progress lines (from PROGRESS_TEMPLATE) as one fraction for the whole download.
+ * Separate video and audio formats download one after the other, so each part is weighted by its
+ * reported size, or equally when a size is unknown. Returns true for lines it consumed.
+ */
+export function ytDlpProgress(formats: Info[], progress: (fraction: number) => void): (line: string) => boolean {
+  let parts: { id: string; size: number | null }[] = [];
+  const done = new Map<string, number>();
+  return (line) => {
+    // yt-dlp announces the selection, e.g. "[info] aqz-KE-bpKQ: Downloading 1 format(s): 299+140".
+    const selection = /^\[info\] .*: Downloading \d+ format\(s\): (.+)$/.exec(line);
+    if (selection) {
+      parts = selection[1]!.split(/\+|, /).map((id) => {
+        const format = formats.find((item) => text(item.format_id) === id);
+        return { id, size: number(format?.filesize) || number(format?.filesize_approx) };
+      });
+      return false;
+    }
+    if (!line.startsWith(`${PROGRESS} `)) return false;
+    const [status, downloaded, total, estimate, fragment, fragments, ...id] = line
+      .slice(PROGRESS.length + 1)
+      .split(" ");
+    const bytes = Number(total) || Number(estimate);
+    const fraction = Math.min(
+      1,
+      status === "finished" ? 1 : bytes > 0 ? Number(downloaded) / bytes : Number(fragment) / Number(fragments),
+    );
+    if (!Number.isFinite(fraction)) return true;
+    const part = id.join(" ");
+    if (!parts.some((item) => item.id === part)) {
+      progress(fraction);
+      return true;
+    }
+    done.set(part, fraction);
+    const weight = (item: { size: number | null }) => (parts.every((each) => each.size) ? item.size! : 1);
+    const whole = parts.reduce((sum, item) => sum + weight(item), 0);
+    progress(parts.reduce((sum, item) => sum + weight(item) * (done.get(item.id) ?? 0), 0) / whole);
+    return true;
+  };
+}
+
+async function readLines(stream: NodeJS.ReadableStream | null, consume: (line: string) => boolean) {
+  let kept = "";
+  if (stream) for await (const line of createInterface({ input: stream })) if (!consume(line)) kept += `${line}\n`;
+  return kept;
+}
+
 async function runDownloader(
   args: string[],
   url: string,
   timeoutMs = 90_000,
   options: MediaSaveOptions = {},
   directory?: string,
+  consume: (line: string) => boolean = () => false,
 ): Promise<string> {
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, ...(options.signal ? [options.signal] : [])]);
@@ -86,10 +138,14 @@ async function runDownloader(
         }, 100)
       : undefined;
   try {
-    const result = await waitForResult(proc);
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      readLines(proc.stdout, consume),
+      collectText(proc.stderr),
+    ]);
     signal.throwIfAborted();
-    if (result.exitCode !== 0) throw mediaSourceFailure(result.stderr, url);
-    return result.stdout;
+    if (exitCode !== 0) throw mediaSourceFailure(stderr, url);
+    return stdout;
   } finally {
     clearTimeout(timer);
     if (watcher) clearInterval(watcher);
@@ -163,6 +219,7 @@ export async function loadYtDlpInfo(
   platform: MediaPlatform,
   request = url,
   signal?: AbortSignal,
+  publicOnly = false,
 ): Promise<Info> {
   if (platform === "vimeo" && new URL(url).hostname !== "player.vimeo.com") {
     const [, id, hash] = new URL(url).pathname.split("/");
@@ -180,6 +237,8 @@ export async function loadYtDlpInfo(
       "--playlist-end",
       "51",
       ...extras,
+      // A post can point yt-dlp at any other site; without its generic extractor it follows only to sites it knows.
+      ...(publicOnly ? ["--use-extractors", "default,-generic"] : []),
       "--",
       request,
     ],
@@ -233,21 +292,26 @@ export async function downloadYtDlpMedia(
   entry: Info,
   stage: string,
   url: string,
-  options: MediaSaveOptions = {},
+  options: MediaSaveOptions,
+  progress: (fraction: number) => void,
 ): Promise<string> {
   const info = { ...entry };
   for (const key of ["entries", "_filename", "filename", "filepath", "requested_downloads", "__files_to_move"])
     delete info[key];
-  // Metadata may already contain a selection made before the export format was chosen.
-  if (options.format !== "original") delete info.requested_formats;
+  // yt-dlp's res is the shorter side, so a 1080 cap keeps 1080×1920 portrait video at full size.
+  // channels:2 keeps stereo ahead of 5.1 tracks, such as YouTube's format 258.
+  const sort =
+    options.format === "original"
+      ? options.resolution === undefined
+        ? null
+        : `res:${options.resolution}`
+      : `res:${options.resolution ?? 1080},vcodec:h264,channels:2,acodec:aac`;
+  // Metadata may already contain a selection made before the export format or size was chosen.
+  if (sort) delete info.requested_formats;
   await writeFile(join(stage, "info.json"), JSON.stringify(info));
   const downloaded = await runDownloader(
     [
-      ...(options.format === "mp3"
-        ? ["-f", "bestaudio/best"]
-        : options.format === "original"
-          ? []
-          : ["-S", "res,vcodec:h264,acodec:aac"]),
+      ...(options.format === "mp3" ? ["-f", "bestaudio/best"] : sort ? ["-S", sort] : []),
       ...(options.maxBytes === undefined ? [] : ["--max-filesize", String(options.maxBytes)]),
       "--load-info-json",
       join(stage, "info.json"),
@@ -258,10 +322,14 @@ export async function downloadYtDlpMedia(
       "1",
       // A stalled early fragment must not accumulate later fragments beyond a configured byte limit.
       ...(options.maxBytes === undefined ? ["--concurrent-fragments", "4"] : []),
+      // An executable path, so a caller-provided FFmpeg is used; yt-dlp looks for ffprobe beside it.
       "--ffmpeg-location",
-      dirname(toolPath("ffmpeg")),
+      toolPath("ffmpeg"),
       "--merge-output-format",
       "mp4/mkv",
+      "--newline",
+      "--progress-template",
+      PROGRESS_TEMPLATE,
       "-o",
       join(stage, "media.%(ext)s"),
     ],
@@ -269,6 +337,7 @@ export async function downloadYtDlpMedia(
     options.timeoutMs ?? 15 * 60_000,
     options,
     stage,
+    ytDlpProgress(records(entry.formats), progress),
   );
   const names = (await readdir(stage)).filter((name) =>
     /^media\.(?:mp4|mkv|webm|mov|m4a|mp3|aac|ogg|opus|flac|wav|flv)$/.test(name),

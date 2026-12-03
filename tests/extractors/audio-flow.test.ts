@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { hasManagedTool, toolPath } from "../../src/utils/process";
 import { createManagedTools } from "../fixtures/tools";
@@ -381,6 +383,128 @@ describe.skipIf(!available)("native media exports and local conversion", () => {
     },
     30_000,
   );
+
+  test("prints yt-dlp download progress as percent lines on stderr", async () => {
+    const f = await fixture();
+    const input = await generated(f.root);
+    const bytes = await readFile(input.video);
+    // A fixed-length body sent slowly, so yt-dlp reports progress for about three seconds.
+    const server = createServer(async (_request, response) => {
+      response.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": bytes.length });
+      const step = Math.ceil(bytes.length / 6);
+      for (let offset = 0; offset < bytes.length; offset += step) {
+        response.write(bytes.subarray(offset, offset + step));
+        await Bun.sleep(500);
+      }
+      response.end();
+    });
+    await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+    try {
+      const { port } = server.address() as AddressInfo;
+      await writeFile(f.metadataPath, JSON.stringify(videoInfo("slow", `http://127.0.0.1:${port}/slow.mp4`)));
+      const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"]);
+      expect(result.data.issues).toEqual([]);
+      const percents = [...result.stderr.matchAll(/^ {2}→ Downloading video 1\/1\.\.\. (\d+)%$/gm)].map((match) =>
+        Number(match[1]),
+      );
+      expect(percents.length).toBeGreaterThan(0);
+      expect(percents).toEqual([...percents].sort((a, b) => a - b));
+      expect(result.stderr).not.toContain("outform-progress");
+    } finally {
+      server.close();
+    }
+  }, 60_000);
+
+  test("prefers stereo audio to 5.1 for the default MP4 export", async () => {
+    const f = await fixture();
+    const input = await generated(f.root);
+    const requests: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        requests.push(path);
+        return new Response(Bun.file(path === "/video.mp4" ? input.video : input.audio));
+      },
+    });
+    try {
+      const at = (path: string) => new URL(path, server.url).href;
+      await writeFile(
+        f.metadataPath,
+        JSON.stringify({
+          ...videoInfo("sound", at("/video.mp4")),
+          formats: [
+            { format_id: "v", url: at("/video.mp4"), ext: "mp4", protocol: "http", vcodec: "h264", acodec: "none" },
+            {
+              format_id: "a6",
+              url: at("/surround.m4a"),
+              ext: "m4a",
+              protocol: "http",
+              vcodec: "none",
+              acodec: "aac",
+              audio_channels: 6,
+              abr: 384,
+            },
+            {
+              format_id: "a2",
+              url: at("/stereo.m4a"),
+              ext: "m4a",
+              protocol: "http",
+              vcodec: "none",
+              acodec: "aac",
+              audio_channels: 2,
+              abr: 128,
+            },
+          ],
+        }),
+      );
+      await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"]);
+      expect([...new Set(requests)].sort()).toEqual(["/stereo.m4a", "/video.mp4"]);
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
+
+  test("caps video at 1080 on the shorter side, so 1080x1920 portrait keeps full size", async () => {
+    const f = await fixture();
+    const input = await generated(f.root);
+    const requests: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        requests.push(new URL(request.url).pathname);
+        return new Response(Bun.file(input.video));
+      },
+    });
+    try {
+      const format = (id: string, width: number, height: number, vcodec = "h264") => ({
+        format_id: id,
+        url: new URL(`/${id}.mp4`, server.url).href,
+        ext: "mp4",
+        protocol: "http",
+        vcodec,
+        acodec: "aac",
+        width,
+        height,
+      });
+      const selected = async (formats: ReturnType<typeof format>[], flags: string[] = []) => {
+        requests.length = 0;
+        await writeFile(f.metadataPath, JSON.stringify({ ...videoInfo("sizes", server.url.href), formats }));
+        const result = await f.run(["src/bin.ts", "download", source, ...flags, "--output", f.output, "--json"]);
+        expect(result.data.issues).toEqual([]);
+        return [...new Set(requests)];
+      };
+      const landscape = [format("uhd", 3840, 2160, "vp9"), format("fhd", 1920, 1080), format("hd", 1280, 720)];
+      expect(await selected(landscape)).toEqual(["/fhd.mp4"]);
+      expect(await selected(landscape, ["--resolution", "720"])).toEqual(["/hd.mp4"]);
+      expect(await selected(landscape, ["--resolution", "2160"])).toEqual(["/uhd.mp4"]);
+      expect(await selected(landscape, ["--format", "original"])).toEqual(["/uhd.mp4"]);
+      expect(await selected(landscape, ["--format", "original", "--resolution", "720"])).toEqual(["/hd.mp4"]);
+      expect(await selected([format("reel", 1080, 1920), format("small", 720, 1280)])).toEqual(["/reel.mp4"]);
+    } finally {
+      server.stop(true);
+    }
+  }, 90_000);
 
   test("default audio exports produce MP3 and explicit MP3 skips photos", async () => {
     const f = await fixture();

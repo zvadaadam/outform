@@ -52,9 +52,16 @@ esac
 `;
 
 const transcriber = `#!/bin/sh
+printf '%s\\n' "$*" >> "$OUTFORM_TEST_WHISPER_STARTS"
 if [ "$1" = '--help' ]; then
   printf 'usage: whisper-cli --model --file --output-json --output-file\\n'
   exit 0
+fi
+if [ -n "$OUTFORM_TEST_WHISPER_STALL" ]; then
+  # Started before "ready", so the abort's group-wide SIGTERM reaches it. PATH holds only test providers.
+  (/bin/sleep 2; printf orphan > "$OUTFORM_TEST_ORPHAN") &
+  printf ready > "$OUTFORM_TEST_READY"
+  /bin/sleep 30
 fi
 printf '%s\\n' "$*" >> "$OUTFORM_TEST_WHISPER_CALLS"
 while [ "$#" -gt 0 ]; do
@@ -123,6 +130,8 @@ async function fixture(
       OUTFORM_TEST_WHISPER_JSON: whisperPath,
       OUTFORM_TEST_CALLS: join(tools.root, "calls.log"),
       OUTFORM_TEST_WHISPER_CALLS: join(tools.root, "whisper-calls.log"),
+      // Every start of the Whisper stand-in, --help included.
+      OUTFORM_TEST_WHISPER_STARTS: join(tools.root, "whisper-starts.log"),
       OUTFORM_TEST_PROVIDER_CALLED: join(tools.root, "provider-called"),
     },
   };
@@ -148,7 +157,66 @@ async function run(tools: Awaited<ReturnType<typeof fixture>>, chapters = false,
   return { data: cli ? output : output.json, result: cli ? undefined : output, stderr };
 }
 
+/** Runs `code` in a child with the fixture's tools and answers what it writes to stdout, parsed. */
+async function evaluate(tools: Awaited<ReturnType<typeof fixture>>, code: string) {
+  const child = Bun.spawn([process.execPath, "--preload", tools.preload, "-e", code], {
+    env: tools.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(exitCode, stderr).toBe(0);
+  return JSON.parse(stdout);
+}
+
+/** The arguments of each time the Whisper stand-in started. */
+async function whisperStarts(tools: Awaited<ReturnType<typeof fixture>>) {
+  const log = Bun.file(tools.env.OUTFORM_TEST_WHISPER_STARTS);
+  return (await log.exists()) ? (await log.text()).split("\n").filter(Boolean) : [];
+}
+
 describe("YouTube extraction with owned tool fixtures", () => {
+  test("a failed metadata step stops its terminal spinner, so the process can exit", async () => {
+    const tools = await fixture();
+    // The stand-in's metadata call fails: it reads a file that does not exist.
+    const env = { ...tools.env, OUTFORM_TEST_METADATA: join(tools.root, "missing.json") };
+    const code = `
+      import { extract } from ${JSON.stringify(resolve("src/api.ts"))};
+      const frames = [];
+      const logger = { isTTY: true, raw: (chunk) => frames.push(chunk), progress: () => {} };
+      let message = "";
+      try { await extract(${JSON.stringify(source)}, { logger }); } catch (error) { message = error.message; }
+      const before = frames.length;
+      await new Promise((done) => setTimeout(done, 300));
+      process.stdout.write(JSON.stringify({ message, frames: before, later: frames.length - before }));
+    `;
+    const child = Bun.spawn([process.execPath, "--preload", tools.preload, "-e", code], {
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    // The child is stopped after 5 s if a spinner keeps it running.
+    const timer = setTimeout(() => child.kill(), 5000);
+    try {
+      const [stdout, , exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      const result = JSON.parse(stdout);
+      expect(result.message).not.toBe("");
+      expect(result.frames).toBeGreaterThan(0);
+      expect(result.later).toBe(0);
+      expect(exitCode).toBe(0);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   test.each([{ chapters: false }, { chapters: true }])(
     "source chapters survive CLI extraction with chapters=$chapters without invoking a provider",
     async ({ chapters }) => {
@@ -240,5 +308,59 @@ describe("YouTube extraction with owned tool fixtures", () => {
     const whisperCalls = await readFile(tools.env.OUTFORM_TEST_WHISPER_CALLS, "utf8");
     expect(whisperCalls).toContain(`-m ${tools.env.WHISPER_MODEL}`);
     expect(whisperCalls).toContain("--output-json --output-file");
+    expect((await whisperStarts(tools)).some((args) => args.includes("--output-json"))).toBe(true);
+  });
+
+  test("an extraction that does not transcribe never starts whisper-cli", async () => {
+    const tools = await fixture({ whisper: true });
+    const { data } = await run(tools);
+    expect(data.transcriptSource).toBe("captions");
+    const file = join(tools.root, "notes.md");
+    await writeFile(file, "# Notes\n\nOne line.\n");
+    const page = await evaluate(
+      tools,
+      `import { extract } from ${JSON.stringify(resolve("src/api.ts"))}; process.stdout.write(JSON.stringify((await extract(${JSON.stringify(file)})).json));`,
+    );
+    expect(page.title).toBe("notes");
+    expect(await whisperStarts(tools)).toEqual([]);
+  });
+
+  test("doctor's probe still finds Whisper by starting it", async () => {
+    const tools = await fixture({ whisper: true });
+    const report = await evaluate(
+      tools,
+      `import { probeEnvironment } from ${JSON.stringify(resolve("src/utils/deps.ts"))}; process.stdout.write(JSON.stringify(await probeEnvironment()));`,
+    );
+    expect(report.tools.find((tool: { id: string }) => tool.id === "whisper").found).toBe(true);
+    expect(await whisperStarts(tools)).toContain("--help");
   });
 });
+
+test("a signal stops a long Whisper transcription and every process it started", async () => {
+  const tools = await fixture({ whisper: true, captions: false });
+  const ready = join(tools.root, "ready");
+  const orphan = join(tools.root, "orphan");
+  const script = `import { extract } from ${JSON.stringify(resolve("src/api.ts"))};
+    const controller = new AbortController();
+    const watch = setInterval(async () => {
+      if (await Bun.file(${JSON.stringify(ready)}).exists()) { clearInterval(watch); controller.abort(); }
+    }, 20);
+    try {
+      await extract(${JSON.stringify(source)}, { signal: controller.signal });
+      console.log(JSON.stringify({ finished: true }));
+    } catch (error) {
+      console.log(JSON.stringify({ code: error.code, message: error.message }));
+    } finally {
+      clearInterval(watch);
+    }`;
+  const child = Bun.spawn([process.execPath, "--preload", tools.preload, "-e", script], {
+    env: { ...tools.env, OUTFORM_TEST_WHISPER_STALL: "1", OUTFORM_TEST_READY: ready, OUTFORM_TEST_ORPHAN: orphan },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  expect(JSON.parse(stdout)).toEqual({ code: "EXTRACTION_FAILED", message: "Extraction cancelled." });
+  // The stand-in's background child writes after 2 s unless the abort stopped its process group.
+  await Bun.sleep(2200);
+  expect(await Bun.file(orphan).exists()).toBe(false);
+}, 20_000);

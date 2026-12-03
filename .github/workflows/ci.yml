@@ -37,6 +37,7 @@ jobs:
           artifacts/outform-linux-x64 --version
           artifacts/outform-linux-x64 README.md > /tmp/outform-readme.md
           test -s /tmp/outform-readme.md
+          bun scripts/smoke-mcp.ts artifacts/outform-linux-x64
 
   setup-smoke:
     name: Extraction setup (${{ matrix.os }})

@@ -24,7 +24,7 @@ import {
 import { detectProvider } from "./ai/provider";
 import { generateChapters } from "./ai/chapters";
 import { detectUrlType, mediaPlatform, isValidSource, isValidUrl, type UrlType } from "./utils/url";
-import { hasCommand, installHintsFor, probeEnvironment } from "./utils/deps";
+import { hasCommand, installHintsFor, probeExtraction, type ExtractionReport } from "./utils/deps";
 import {
   OutformError,
   invalidOptionsIssue,
@@ -34,6 +34,7 @@ import {
   type OutformIssue,
 } from "./errors";
 import { silentLogger, logError, type ExtractLogger } from "./utils/log";
+import { fetchLink } from "./utils/public-fetch";
 
 export type ExtractFormat = "md" | "txt" | "json";
 export type ExtractProvider = "claude" | "codex" | "none";
@@ -45,12 +46,29 @@ export interface ExtractOptions {
   provider?: ExtractProvider;
   urlType?: UrlType;
   logger?: ExtractLogger;
+  /**
+   * Stops the extraction's requests and tools, including a long audio transcription; it then rejects with "Extraction
+   * cancelled." The readiness check and chapter generation are not interrupted, but a call cancelled before or during the
+   * readiness check rejects the same way once it returns.
+   */
+  signal?: AbortSignal;
+  /**
+   * Refuse links that lead to a private or local network address, and keep yt-dlp to the sites it has an extractor
+   * for. For a caller that passes on links it did not choose, such as an agent. yt-dlp's own requests to a supported
+   * platform are not address-checked.
+   */
+  publicOnly?: boolean;
 }
 
 export interface InspectOptions {
   chapters?: boolean;
   provider?: ExtractProvider;
   urlType?: UrlType;
+  /**
+   * Keeps the content-type probe off private and local network addresses. `inspect` does not refuse such a link
+   * itself; `extract` does.
+   */
+  publicOnly?: boolean;
 }
 
 export interface InspectCapability {
@@ -100,7 +118,7 @@ const PROBE_HEADERS = {
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 };
 
-export async function resolveUrlType(url: string): Promise<UrlType> {
+export async function resolveUrlType(url: string, publicOnly = false): Promise<UrlType> {
   let urlType = detectUrlType(url);
 
   if (urlType !== "web" || !isValidUrl(url)) {
@@ -110,22 +128,28 @@ export async function resolveUrlType(url: string): Promise<UrlType> {
   try {
     let contentType: string | null = null;
 
-    try {
-      const headResp = await fetch(url, {
-        method: "HEAD",
-        headers: PROBE_HEADERS,
-        redirect: "follow",
-        signal: AbortSignal.timeout(5_000),
-      });
-      contentType = headResp.headers.get("content-type");
-    } catch {
-      const getResp = await fetch(url, {
-        method: "GET",
-        headers: PROBE_HEADERS,
-        redirect: "follow",
-        signal: AbortSignal.timeout(5_000),
-      });
-      contentType = getResp.headers.get("content-type");
+    if (publicOnly) {
+      const response = await fetchLink(url, { headers: PROBE_HEADERS, signal: AbortSignal.timeout(5_000), publicOnly });
+      await response.body?.cancel();
+      contentType = response.headers.get("content-type");
+    } else {
+      try {
+        const headResp = await fetch(url, {
+          method: "HEAD",
+          headers: PROBE_HEADERS,
+          redirect: "follow",
+          signal: AbortSignal.timeout(5_000),
+        });
+        contentType = headResp.headers.get("content-type");
+      } catch {
+        const getResp = await fetch(url, {
+          method: "GET",
+          headers: PROBE_HEADERS,
+          redirect: "follow",
+          signal: AbortSignal.timeout(5_000),
+        });
+        contentType = getResp.headers.get("content-type");
+      }
     }
 
     if (contentType?.includes("application/pdf")) {
@@ -138,12 +162,12 @@ export async function resolveUrlType(url: string): Promise<UrlType> {
   return urlType;
 }
 
-function findTool(report: Awaited<ReturnType<typeof probeEnvironment>>, command: string): boolean {
+function findTool(report: ExtractionReport, command: string): boolean {
   return report.tools.find((tool) => tool.command === command)?.found ?? false;
 }
 
 function getAiIssue(
-  report: Awaited<ReturnType<typeof probeEnvironment>>,
+  report: ExtractionReport,
   provider: ExtractProvider | undefined,
   url: string,
   urlType: UrlType,
@@ -221,7 +245,7 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
     };
   }
 
-  const urlType = options.urlType ?? (await resolveUrlType(url));
+  const urlType = options.urlType ?? (await resolveUrlType(url, options.publicOnly));
   const chaptersRequested = options.chapters ?? false;
   const provider = options.provider ?? "auto";
   if (urlType === "media") {
@@ -262,7 +286,7 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
       },
     };
   }
-  const report = await probeEnvironment();
+  const report = await probeExtraction();
   const issues: OutformIssue[] = [];
 
   let extractionCapability: InspectCapability;
@@ -353,7 +377,11 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
 }
 
 export async function extract(url: string, options: ExtractOptions = {}): Promise<ExtractResult> {
+  const cancelled = () =>
+    new OutformError({ code: "EXTRACTION_FAILED", message: "Extraction cancelled.", url, capability: "input" });
+  if (options.signal?.aborted) throw cancelled();
   const inspection = await inspect(url, options);
+  if (options.signal?.aborted) throw cancelled();
   if (!inspection.ready) {
     throw new OutformError(inspection.issues[0]!);
   }
@@ -362,13 +390,15 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
   const chaptersRequested = options.chapters ?? false;
   const lang = options.lang ?? "en";
   const urlType = inspection.type!;
+  const { signal } = options;
 
   try {
+    signal?.throwIfAborted();
     switch (urlType) {
       case "media":
-        return mediaExtractResult(url, await extractMedia(url, logger));
+        return mediaExtractResult(url, await extractMedia(url, logger, signal, options.publicOnly));
       case "web": {
-        const result = await extractWeb(url, logger);
+        const result = await extractWeb(url, logger, signal, options.publicOnly);
         const json = buildWebJson(result);
 
         return {
@@ -383,7 +413,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
         };
       }
       case "youtube": {
-        const result = await extractYouTube(url, lang, logger);
+        const result = await extractYouTube(url, lang, logger, signal);
         if (chaptersRequested && !result.chapters?.length) {
           try {
             const provider = await detectProvider(options.provider, false);
@@ -400,6 +430,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
             result.issues.push(issue);
             logError(issue.message, logger);
           }
+          signal?.throwIfAborted();
         }
         const json = buildYouTubeJson(result);
 
@@ -415,7 +446,8 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
         };
       }
       case "pdf": {
-        const result = await extractPdf(url, logger);
+        const result = await extractPdf(url, logger, signal, options.publicOnly);
+        signal?.throwIfAborted();
         const json = buildPdfJson(result);
 
         return {
@@ -431,13 +463,15 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
       }
     }
   } catch (error: unknown) {
-    throw OutformError.fromUnknown(error, {
+    const issue: OutformIssue = {
       code: "EXTRACTION_FAILED",
       message: `Failed to extract content from ${url}`,
       url,
       urlType,
       capability: urlType,
-    });
+    };
+    if (signal?.aborted) throw new OutformError({ ...issue, message: "Extraction cancelled." }, { cause: error });
+    throw OutformError.fromUnknown(error, issue);
   }
 }
 
@@ -477,7 +511,7 @@ export async function download(url: string, options: DownloadOptions = {}): Prom
   }
 }
 
-export type AudioOptions = Omit<DownloadOptions, "format" | "maxItems">;
+export type AudioOptions = Omit<DownloadOptions, "format" | "maxItems" | "resolution" | "publicOnly">;
 
 /** Convert an existing local audio/video file to a verified MP3 without fetching its source. */
 export async function convertAudio(path: string, options: AudioOptions = {}): Promise<MediaExtractResult> {

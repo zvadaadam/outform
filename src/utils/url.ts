@@ -13,7 +13,8 @@ export type MediaPlatform =
   | "youtube"
   | "spotify";
 
-export function mediaPlatform(input: string): MediaPlatform | null {
+/** An http(s) link, parsed; null for anything else, file:// included. */
+export function webUrl(input: string): { url: URL; host: string; path: string } | null {
   let url: URL;
   try {
     url = new URL(input);
@@ -21,13 +22,44 @@ export function mediaPlatform(input: string): MediaPlatform | null {
     return null;
   }
   if (!["http:", "https:"].includes(url.protocol)) return null;
-  const host = url.hostname.replace(/^(?:www|m|mobile)\./, "");
-  const path = url.pathname;
+  return { url, host: url.hostname.replace(/^(?:www|m|mobile)\./, ""), path: url.pathname };
+}
+
+/** Links that only redirect to a post. Outform follows them before reading the post. */
+export function shareLinkPlatform(input: string): MediaPlatform | null {
+  const parsed = webUrl(input);
+  if (!parsed) return null;
+  const { host, path } = parsed;
+  if (host === "instagram.com" && /^\/share\/(?:reel\/)?[\w-]+\/?$/.test(path)) return "instagram";
+  if (["reddit.com", "old.reddit.com"].includes(host) && /^\/r\/\w+\/s\/\w+\/?$/.test(path)) return "reddit";
+  return null;
+}
+
+/** Why a link cannot be read anonymously, for links that only open after logging in. */
+export function loginOnlyLink(input: string): string | null {
+  const parsed = webUrl(input);
+  if (!parsed) return null;
+  const { host, path } = parsed;
+  if (host === "instagram.com" && /^\/stories\//.test(path))
+    return "Instagram stories need a login, which outform does not use. Save a public post or reel instead.";
+  if (host === "facebook.com" && /^\/share\/p\/[\w-]+\/?$/.test(path))
+    return "Facebook post share links open only after logging in, which outform does not do. Open the link in a browser and copy the post's own address; video posts work from their /videos/ or /reel/ address.";
+  return null;
+}
+
+export function mediaPlatform(input: string): MediaPlatform | null {
+  const parsed = webUrl(input);
+  if (!parsed) return null;
+  const { url, host, path } = parsed;
+  const shared = shareLinkPlatform(input);
+  if (shared) return shared;
   if (host === "instagram.com" && /^\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/[\w-]+/.test(path)) return "instagram";
   if (["x.com", "twitter.com"].includes(host) && /^\/(?:[\w]+\/status|i\/web\/status|i\/status)\/\d+/.test(path))
     return "x";
   if (
     (host === "tiktok.com" && /^\/@[^/]+\/(?:video|photo)\/\d+/.test(path)) ||
+    // yt-dlp follows TikTok short links itself.
+    (host === "tiktok.com" && /^\/t\/\w+\/?$/.test(path)) ||
     ["vm.tiktok.com", "vt.tiktok.com"].includes(host)
   )
     return "tiktok";
@@ -54,18 +86,8 @@ export function mediaPlatform(input: string): MediaPlatform | null {
   return null;
 }
 
-const YOUTUBE_PATTERNS = [
-  /^https?:\/\/(?:[a-z]+\.)?youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/,
-  /^https?:\/\/youtu\.be\/([a-zA-Z0-9_-]{11})/,
-  /^https?:\/\/(?:[a-z]+\.)?youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/,
-  /^https?:\/\/(?:[a-z]+\.)?youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
-  /^https?:\/\/(?:[a-z]+\.)?youtube\.com\/live\/([a-zA-Z0-9_-]{11})/,
-];
-
 export function detectUrlType(url: string): UrlType {
-  for (const pattern of YOUTUBE_PATTERNS) {
-    if (pattern.test(url)) return "youtube";
-  }
+  if (extractYouTubeId(url)) return "youtube";
   const platform = mediaPlatform(url);
   // A Reddit comments URL can be a text discussion; media download is explicit.
   if (platform && platform !== "reddit") return "media";
@@ -73,14 +95,17 @@ export function detectUrlType(url: string): UrlType {
   return "web";
 }
 
-export function extractYouTubeId(url: string): string | null {
-  for (const pattern of YOUTUBE_PATTERNS) {
-    const match = url.match(pattern);
-    if (match) {
-      return match[1] ?? null;
-    }
-  }
-  return null;
+export function extractYouTubeId(input: string): string | null {
+  const parsed = webUrl(input);
+  if (!parsed) return null;
+  const { url, path } = parsed;
+  const host = url.hostname.toLowerCase();
+  const id = (value: string | null | undefined) => (value && /^[\w-]{11}$/.test(value) ? value : null);
+  if (host === "youtu.be") return id(path.split("/")[1]);
+  if (host !== "youtube.com" && !host.endsWith(".youtube.com")) return null;
+  // Share and app links put other parameters first, e.g. watch?app=desktop&v=… or watch?list=…&v=….
+  if (path === "/watch") return id(url.searchParams.get("v"));
+  return id(/^\/(?:embed|shorts|live)\/([^/]+)\/?$/.exec(path)?.[1]);
 }
 
 export function extractDomain(url: string): string {

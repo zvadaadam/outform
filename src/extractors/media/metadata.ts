@@ -34,12 +34,19 @@ export interface MediaFileInfo {
 }
 export interface MediaSaveOptions {
   format?: "mp4" | "mp3" | "original";
+  /** Largest video to fetch, by its shorter side in pixels. MP4 defaults to 1080; original takes the best unless set. */
+  resolution?: number;
   signal?: AbortSignal;
   maxBytes?: number;
   maxDuration?: number;
   maxItems?: number;
   timeoutMs?: number;
   verification?: "probe" | "decode";
+  /**
+   * Keep yt-dlp to the sites it has an extractor for, so a post cannot send it to an arbitrary address. For a caller
+   * that passes on links it did not choose, such as an agent.
+   */
+  publicOnly?: boolean;
 }
 export interface MediaResult {
   platform: MediaPlatform | "local";

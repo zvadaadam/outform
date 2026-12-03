@@ -15,6 +15,7 @@ import {
   toolPath,
   waitForResult,
   managedToolTarget,
+  providedFfmpeg,
   recordManagedTool,
   verifyWhisperExecutable,
 } from "./utils/process";
@@ -177,6 +178,35 @@ const SETUP_CONFIGS: Record<SetupTarget, SetupConfig> = {
     command: "ffmpeg",
     purpose: "Enable audio conversion and probing",
     async resolveSteps() {
+      const provided = providedFfmpeg();
+      if (provided) {
+        // The caller owns these executables; never download a replacement.
+        for (const command of ["ffmpeg", "ffprobe"] as const)
+          if (!(await hasCommand(provided[command])))
+            throw new Error(
+              `OUTFORM_${command.toUpperCase()} points to ${provided[command]}, which is not an executable file`,
+            );
+        return [];
+      }
+      if (process.platform === "darwin") {
+        // Static GPL builds without nonfree parts; ffmpeg-static's arm64 build is not redistributable.
+        if ((await hasCommand("ffmpeg")) && (await hasCommand("ffprobe"))) return [];
+        const release = assets.ffmpeg.darwin;
+        const asset = (release.assets as Record<string, { name: string; sha256: string }>)[process.arch];
+        if (!asset) return null;
+        return [
+          {
+            kind: "tar",
+            url: release.baseUrl + asset.name,
+            sha256: asset.sha256,
+            destination: dirname(toolPath("ffmpeg")),
+            label: `ffmpeg/ffprobe ${release.version}`,
+            // Both executables sit at the archive's root.
+            directory: "",
+            files: ["ffmpeg", "ffprobe"],
+          },
+        ];
+      }
       if (process.platform === "linux" && process.arch === "x64") {
         if ((await hasCommand("ffmpeg")) && (await hasCommand("ffprobe"))) return [];
         if (isMusl() || !(await hasCommand("tar")) || !(await hasCommand("xz"))) return null;
@@ -437,7 +467,14 @@ async function installTar(step: Extract<SetupStep, { kind: "tar" }>): Promise<vo
   try {
     const archive = join(dir, "tool.tar");
     await downloadFile(step.url, archive, step);
-    await runCommand(["tar", "-xf", archive, "-C", dir, ...step.files.map((file) => `${step.directory}/${file}`)]);
+    await runCommand([
+      "tar",
+      "-xf",
+      archive,
+      "-C",
+      dir,
+      ...step.files.map((file) => (step.directory ? `${step.directory}/${file}` : file)),
+    ]);
     // Read every required file before publishing, dereferencing the pinned archive's library symlinks.
     const files = await Promise.all(
       step.files.map(async (file) => ({ file, data: await readFile(join(dir, step.directory, file)) })),
@@ -526,17 +563,22 @@ export async function installTargets(targets: SetupTarget[] = EXTRACTION_TARGETS
         throw new Error(`Automatic install is unavailable on this machine. ${plan.manualHints.join(" | ")}`);
       for (const step of plan.steps) await runSetupStep(step);
       await verifyTool(target);
+      const provided = target === "ffmpeg" && providedFfmpeg() !== null;
       const managedTarget = managedToolTarget(config.command);
-      if (managedTarget) await recordManagedTool(managedTarget);
+      if (managedTarget && !provided) await recordManagedTool(managedTarget);
       if (!(await directPlan(target)).installed) throw new Error("Setup finished but required files are still missing");
       results.push({ target, status: "ready" });
-      logSuccess(`${config.name} is ${plan.installed ? "already installed" : "installed"} and ready.`);
+      logSuccess(
+        `${config.name} is ${provided ? "provided by OUTFORM_FFMPEG and OUTFORM_FFPROBE" : plan.installed ? "already installed" : "installed"} and ready.`,
+      );
     } catch (error) {
+      // Messages may already end with a period; keep one before the next sentence.
+      const reason = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
       const issue = setupFailedIssue({
         target,
         name: config.name,
         manualHints: manualInstallHintsFor(target),
-        message: `${config.name}: ${error instanceof Error ? error.message : String(error)}. Rerun \`outform install\` after fixing this.`,
+        message: `${config.name}: ${reason}. Rerun \`outform install\` after fixing this.`,
       });
       results.push({ target, status: "failed", issue });
       logError(issue.message);

@@ -26,7 +26,7 @@ function ytDlpCommand(args: string[], audio = false): string[] {
     "--no-js-runtimes",
     "--js-runtimes",
     `deno:${toolPath("deno")}`,
-    ...(audio ? ["--ffmpeg-location", dirname(toolPath("ffmpeg"))] : []),
+    ...(audio ? ["--ffmpeg-location", toolPath("ffmpeg")] : []),
     ...args,
   ];
 }
@@ -54,7 +54,12 @@ export interface YouTubeResult extends YouTubeMetadata {
   issues: OutformIssue[];
 }
 
-export async function extractYouTube(url: string, lang: string = "en", logger?: ExtractLogger): Promise<YouTubeResult> {
+export async function extractYouTube(
+  url: string,
+  lang: string = "en",
+  logger?: ExtractLogger,
+  signal?: AbortSignal,
+): Promise<YouTubeResult> {
   const videoId = extractYouTubeId(url);
   if (!videoId) {
     throw new Error(`Could not extract YouTube video ID from: ${url}`);
@@ -63,23 +68,37 @@ export async function extractYouTube(url: string, lang: string = "en", logger?: 
   await ensureYtDlp(url);
 
   let s = spin("Fetching video metadata...", logger);
-  const metadata = await fetchMetadata(url);
+  let metadata: Record<string, unknown>;
+  try {
+    metadata = await fetchMetadata(url, signal);
+  } catch (error) {
+    s.stop("Metadata fetch failed");
+    throw error;
+  }
   s.stop("Metadata fetched");
 
   s = spin("Downloading captions...", logger);
-  let segments = await fetchCaptions(url, videoId, lang);
+  let segments: Awaited<ReturnType<typeof fetchCaptions>>;
+  try {
+    segments = await fetchCaptions(url, videoId, lang, signal);
+  } catch (error) {
+    s.stop("Caption download failed");
+    throw error;
+  }
   let transcriptSource: YouTubeResult["transcriptSource"] = segments?.length ? "captions" : null;
   const issues: OutformIssue[] = [];
   s.stop(segments?.length ? "Captions downloaded" : "No captions found");
+  signal?.throwIfAborted();
 
   if (!segments?.length) {
     logProgress("Attempting audio transcription fallback...", logger);
     try {
-      segments = await whisperFallback(url, videoId, logger);
+      segments = await whisperFallback(url, videoId, logger, signal);
       if (segments?.length) transcriptSource = "whisper";
     } catch (error) {
       logError(`Transcription failed: ${error instanceof Error ? error.message : String(error)}`, logger);
     }
+    signal?.throwIfAborted();
   }
   if (!segments?.length) {
     const issue: OutformIssue = {
@@ -186,13 +205,15 @@ export function parseYouTubeMetadata(metadata: Record<string, unknown>, videoId:
   };
 }
 
-async function fetchMetadata(url: string): Promise<Record<string, unknown>> {
+async function fetchMetadata(url: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const proc = spawn(ytDlpCommand(["--dump-json", "--no-download", url]), {
     stdout: "pipe",
     stderr: "pipe",
+    signal,
   });
 
   const { stdout, stderr, exitCode } = await waitForResult(proc);
+  signal?.throwIfAborted();
 
   if (exitCode !== 0) {
     throw new Error(`yt-dlp failed to fetch metadata: ${stderr.trim() || "unknown error"}`);
@@ -208,7 +229,12 @@ async function fetchMetadata(url: string): Promise<Record<string, unknown>> {
   }
 }
 
-async function fetchCaptions(url: string, videoId: string, lang: string): Promise<TranscriptSegment[] | null> {
+async function fetchCaptions(
+  url: string,
+  videoId: string,
+  lang: string,
+  signal?: AbortSignal,
+): Promise<TranscriptSegment[] | null> {
   const workDir = await mkdtemp(join(tmpdir(), `outform-yt-${videoId}-`));
 
   try {
@@ -226,10 +252,11 @@ async function fetchCaptions(url: string, videoId: string, lang: string): Promis
         join(workDir, "%(id)s"),
         url,
       ]),
-      { stdout: "pipe", stderr: "pipe" },
+      { stdout: "pipe", stderr: "pipe", signal },
     );
 
     await waitForResult(proc);
+    signal?.throwIfAborted();
 
     const files = await readdir(workDir);
     const vttFile = files.find((file) => file.endsWith(".vtt"));
@@ -248,6 +275,7 @@ async function whisperFallback(
   url: string,
   videoId: string,
   logger?: ExtractLogger,
+  signal?: AbortSignal,
 ): Promise<TranscriptSegment[] | null> {
   const whisperCommand = "whisper-cli";
   if (!(await hasCommand(whisperCommand))) {
@@ -273,16 +301,21 @@ async function whisperFallback(
   const workDir = await mkdtemp(join(tmpdir(), `outform-whisper-${videoId}-`));
 
   try {
-    const audioPath = await downloadAudio(url, workDir, logger);
+    const audioPath = await downloadAudio(url, workDir, logger, signal);
     if (!audioPath) return null;
 
-    return await transcribeWithWhisper(whisperCommand, audioPath, model, logger);
+    return await transcribeWithWhisper(whisperCommand, audioPath, model, logger, signal);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-async function downloadAudio(url: string, workDir: string, logger?: ExtractLogger): Promise<string | null> {
+async function downloadAudio(
+  url: string,
+  workDir: string,
+  logger?: ExtractLogger,
+  signal?: AbortSignal,
+): Promise<string | null> {
   const s = spin("Downloading audio for transcription...", logger);
   const proc = spawn(
     ytDlpCommand(
@@ -298,10 +331,14 @@ async function downloadAudio(url: string, workDir: string, logger?: ExtractLogge
       ],
       true,
     ),
-    { stdout: "pipe", stderr: "pipe" },
+    { stdout: "pipe", stderr: "pipe", signal },
   );
 
   const { exitCode, stderr } = await waitForResult(proc);
+  if (signal?.aborted) {
+    s.stop("Audio download cancelled");
+    signal.throwIfAborted();
+  }
   if (exitCode !== 0) {
     s.stop("Audio download failed");
     logError(`Failed to download audio: ${stderr.trim() || "unknown error"}`, logger);
@@ -319,15 +356,21 @@ async function transcribeWithWhisper(
   audioPath: string,
   modelPath: string,
   logger?: ExtractLogger,
+  signal?: AbortSignal,
 ): Promise<TranscriptSegment[] | null> {
   const s = spin("Transcribing audio with whisper.cpp...", logger);
   const output = join(dirname(audioPath), "transcript");
   const proc = spawn([command, "-m", modelPath, "-f", audioPath, "--output-json", "--output-file", output], {
     stdout: "pipe",
     stderr: "pipe",
+    signal,
   });
 
   const { stderr, exitCode } = await waitForResult(proc);
+  if (signal?.aborted) {
+    s.stop("Transcription cancelled");
+    signal.throwIfAborted();
+  }
 
   if (exitCode !== 0) {
     s.stop("Transcription failed");

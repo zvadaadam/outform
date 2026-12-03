@@ -1,0 +1,3 @@
+# The MCP server imports the skills it serves as text, as tsup.config.ts and scripts/build-binary.ts build it.
+[loader]
+".md" = "text"

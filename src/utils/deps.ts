@@ -1,5 +1,12 @@
 import { log } from "./log";
-import { hasManagedTool, managedToolTarget, fileSha256, toolEnvironment, toolsDirectory } from "./process";
+import {
+  hasManagedTool,
+  managedToolTarget,
+  fileSha256,
+  providedFfmpeg,
+  toolEnvironment,
+  toolsDirectory,
+} from "./process";
 import { access, constants, stat } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join } from "node:path";
 
@@ -79,6 +86,8 @@ interface EnvVar {
 
 export interface ToolStatus extends Dependency {
   found: boolean;
+  /** Executables supplied through OUTFORM_FFMPEG and OUTFORM_FFPROBE. */
+  provided?: { ffmpeg: string; ffprobe: string };
 }
 
 export interface EnvStatus extends EnvVar {
@@ -185,6 +194,16 @@ const ENV_VARS: EnvVar[] = [
 ];
 
 export async function hasCommand(cmd: string): Promise<boolean> {
+  if (managedToolTarget(cmd) === "ffmpeg") {
+    let provided: ReturnType<typeof providedFfmpeg>;
+    try {
+      provided = providedFfmpeg();
+    } catch {
+      // Misconfiguration is reported by doctor, setup, and media exports.
+      return false;
+    }
+    if (provided) return hasCommand(provided[cmd.replace(/\.exe$/i, "") as "ffmpeg" | "ffprobe"]);
+  }
   if (managedToolTarget(cmd)) return hasManagedTool(cmd);
   const pathValue = Object.entries(toolEnvironment()).find(([key]) => key.toLowerCase() === "path")?.[1];
   const pathEntries = isAbsolute(cmd) ? [""] : (pathValue ?? "").split(delimiter);
@@ -231,29 +250,51 @@ export async function findWhisperModel(): Promise<string | null> {
   }
 }
 
-export async function probeEnvironment(): Promise<DoctorReport> {
-  const tools = await Promise.all(
-    buildTools().map(async (dep) => {
+/** Whether each tool's command, or one of its alternatives, is installed. Whisper's check starts it. */
+function probeTools(dependencies: Dependency[], provided: ReturnType<typeof providedFfmpeg> = null) {
+  return Promise.all(
+    dependencies.map(async (dep): Promise<ToolStatus> => {
       const commands = [dep.command, ...(dep.altCommands ?? [])];
       const results = await Promise.all(commands.map((command) => hasCommand(command)));
+      // A provided pair counts only when both of its programs can run.
+      const pair = dep.id === "ffmpeg" && provided ? await hasCommand("ffprobe") : true;
       return {
         ...dep,
-        found: results.some(Boolean),
+        found: results.some(Boolean) && pair,
+        ...(dep.id === "ffmpeg" && provided ? { provided } : {}),
       };
     }),
   );
+}
 
-  const env = ENV_VARS.map((item) => ({
+function probeEnv(): EnvStatus[] {
+  return ENV_VARS.map((item) => ({
     ...item,
     found: Boolean(process.env[item.name]),
   }));
+}
 
-  const hasYtDlp = tools.find((tool) => tool.id === "youtube")?.found ?? false;
-  const hasWhisper = tools.find((tool) => tool.id === "whisper")?.found ?? false;
-  const hasFfmpeg = (tools.find((tool) => tool.id === "ffmpeg")?.found ?? false) && (await hasCommand("ffprobe"));
-  const hasDeno = tools.find((tool) => tool.id === "deno")?.found ?? false;
-  const whisperModel = await findWhisperModel();
+function found(tools: ToolStatus[], id: string): boolean {
+  return tools.find((tool) => tool.id === id)?.found ?? false;
+}
 
+function youtubeCapability(tools: ToolStatus[]): CapabilityStatus {
+  const hasYtDlp = found(tools, "youtube");
+  const hasDeno = found(tools, "deno");
+  return hasYtDlp && hasDeno
+    ? {
+        available: true,
+        status: "ready",
+      }
+    : {
+        available: false,
+        status: "needs_dependency",
+        requires: [...(!hasYtDlp ? ["yt-dlp"] : []), ...(!hasDeno ? ["deno"] : [])],
+        setupCommand: "outform install youtube",
+      };
+}
+
+function aiChaptersCapability(tools: ToolStatus[], env: EnvStatus[]): CapabilityStatus {
   const providers: string[] = [];
   if (tools.find((tool) => tool.command === "claude")?.found) {
     providers.push("claude-cli");
@@ -267,19 +308,55 @@ export async function probeEnvironment(): Promise<DoctorReport> {
   if (env.find((item) => item.name === "OPENAI_API_KEY")?.found) {
     providers.push("openai-api");
   }
+  return providers.length > 0
+    ? {
+        available: true,
+        status: "ready",
+        providers,
+      }
+    : {
+        available: false,
+        status: "needs_provider",
+        requires: ["claude CLI", "codex CLI", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        providers: [],
+      };
+}
 
-  const youtube: CapabilityStatus =
-    hasYtDlp && hasDeno
-      ? {
-          available: true,
-          status: "ready",
-        }
-      : {
-          available: false,
-          status: "needs_dependency",
-          requires: [...(!hasYtDlp ? ["yt-dlp"] : []), ...(!hasDeno ? ["deno"] : [])],
-          setupCommand: "outform install youtube",
-        };
+export interface ExtractionReport {
+  tools: ToolStatus[];
+  capabilities: Pick<DoctorReport["capabilities"], "youtube" | "aiChapters">;
+}
+
+/**
+ * What an extraction needs to know before it starts: whether YouTube can be read and which AI providers can write
+ * chapters. It leaves out Whisper, FFmpeg and the model, because checking Whisper starts it; the transcription
+ * fallback checks them itself when it is needed.
+ */
+export async function probeExtraction(): Promise<ExtractionReport> {
+  const needed = new Set(["deno", "youtube", "claude", "codex"]);
+  const tools = await probeTools(buildTools().filter((dep) => needed.has(dep.id)));
+  return {
+    tools,
+    capabilities: { youtube: youtubeCapability(tools), aiChapters: aiChaptersCapability(tools, probeEnv()) },
+  };
+}
+
+export async function probeEnvironment(): Promise<DoctorReport> {
+  let provided: ReturnType<typeof providedFfmpeg> = null;
+  let ffmpegSetting: string | null = null;
+  try {
+    provided = providedFfmpeg();
+  } catch (error) {
+    ffmpegSetting = error instanceof Error ? error.message : String(error);
+  }
+  const tools = await probeTools(buildTools(), provided);
+  const env = probeEnv();
+
+  const hasWhisper = found(tools, "whisper");
+  const hasFfmpeg = found(tools, "ffmpeg") && (await hasCommand("ffprobe"));
+  const whisperModel = await findWhisperModel();
+
+  const youtube = youtubeCapability(tools);
 
   const transcriptionMissing: string[] = [];
   if (!hasWhisper) transcriptionMissing.push("whisper.cpp");
@@ -299,21 +376,10 @@ export async function probeEnvironment(): Promise<DoctorReport> {
           setupCommand: "outform install whisper",
         };
 
-  const aiChapters: CapabilityStatus =
-    providers.length > 0
-      ? {
-          available: true,
-          status: "ready",
-          providers,
-        }
-      : {
-          available: false,
-          status: "needs_provider",
-          requires: ["claude CLI", "codex CLI", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
-          providers: [],
-        };
+  const aiChapters = aiChaptersCapability(tools, env);
 
   const recommendedActions: string[] = [];
+  if (ffmpegSetting) recommendedActions.push(ffmpegSetting);
   if (!youtube.available || !transcription.available) {
     recommendedActions.push("outform install  # prepare all extraction capabilities");
   }
@@ -360,10 +426,9 @@ export function formatDoctorReport(report: DoctorReport): string {
   lines.push(`  ${"Status".padEnd(statusWidth)} ${"Name".padEnd(14)} ${"Purpose".padEnd(28)} Install`);
   lines.push(`  ${"─".repeat(statusWidth)} ${"─".repeat(14)} ${"─".repeat(28)} ${"─".repeat(36)}`);
   for (const tool of report.tools) {
-    const status = tool.found ? "✓ found" : "✗ missing";
-    lines.push(
-      `  ${status.padEnd(statusWidth)} ${tool.name.padEnd(14)} ${tool.purpose.padEnd(28)} ${tool.installHint}`,
-    );
+    const status = tool.found ? (tool.provided ? "✓ provided" : "✓ found") : "✗ missing";
+    const source = tool.provided ? `${tool.provided.ffmpeg}, ${tool.provided.ffprobe}` : tool.installHint;
+    lines.push(`  ${status.padEnd(statusWidth)} ${tool.name.padEnd(14)} ${tool.purpose.padEnd(28)} ${source}`);
   }
 
   lines.push("");

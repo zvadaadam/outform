@@ -1,6 +1,8 @@
 ---
 name: outform
 description: Turn any URL or local file into AI-ready Markdown, plain text, or structured JSON with the outform CLI. Use when a task involves reading, extracting, chaptering, or converting content from a web page, article, PDF, YouTube video, public social post, or a local PDF/HTML/Markdown/text file — instead of fetching and parsing pages manually.
+metadata:
+  summary: Read links and files, and save videos, photos and sound.
 ---
 
 # outform — curl for AI-ready content
@@ -54,16 +56,17 @@ printf '%s\n' 'https://example.com?a=1&b=2' | outform
 
 ## Options
 
-| Flag                               | Effect                                                |
-| ---------------------------------- | ----------------------------------------------------- |
-| `--json`                           | Structured JSON instead of Markdown                   |
-| `--text`                           | Plain text instead of Markdown                        |
-| `--chapters`                       | Generate missing YouTube topic chapters (optional AI) |
-| `--audio`                          | Save audio only as MP3 with the download command      |
-| `--format <format>`                | Download: mp4/mp3/original; extraction: md/txt/json   |
-| `--output <path>`                  | Result file; download parent directory                |
-| `--lang <code>`                    | YouTube caption language (default `en`)               |
-| `--provider <claude\|codex\|none>` | Pin the AI provider for `--chapters`                  |
+| Flag                               | Effect                                                 |
+| ---------------------------------- | ------------------------------------------------------ |
+| `--json`                           | Structured JSON instead of Markdown                    |
+| `--text`                           | Plain text instead of Markdown                         |
+| `--chapters`                       | Generate missing YouTube topic chapters (optional AI)  |
+| `--audio`                          | Save audio only as MP3 with the download command       |
+| `--format <format>`                | Download: mp4/mp3/original; extraction: md/txt/json    |
+| `--resolution <height>`            | Download: largest video by shorter side (default 1080) |
+| `--output <path>`                  | Result file; download parent directory                 |
+| `--lang <code>`                    | YouTube caption language (default `en`)                |
+| `--provider <claude\|codex\|none>` | Pin the AI provider for `--chapters`                   |
 
 ## Optional capabilities
 
@@ -73,6 +76,8 @@ printf '%s\n' 'https://example.com?a=1&b=2' | outform
 - The preview is optional: use `outform install --dry-run --json` to inspect plans; `outform install --json` runs non-interactively and returns per-tool results with structured issues. Nonzero exit means setup is incomplete. Rerun after resolving the reported issue.
 - Targeted setup: `outform install youtube|whisper|ffmpeg|deno|claude|codex`; multiple targets are accepted, e.g. `outform install youtube ffmpeg`. Companion dependencies are included: `youtube` includes Deno; `whisper` includes ffmpeg/ffprobe. `outform install all` also installs both AI CLIs; authentication remains separate.
 - Managed downloads live in `~/.local/share/outform/tools/<tool>/<version>/<platform-arch>/` (override the root with `OUTFORM_TOOLS_DIR`). Direct downloads use exact private executable paths, pinned versions, SHA-256 checks and installation receipts. macOS Whisper is linked from a validated Homebrew installation; other host extraction tools are ignored. Rerun installation to repair missing or altered files. macOS requires Homebrew and compatible Whisper >= 1.9.2 and < 2.0.0; setup reuses it or requests a prebuilt bottle, with no source-build fallback. Bottle availability varies by OS and architecture. Linux glibc x64/arm64 uses upstream Whisper archives and requires tar plus OpenMP/C++ runtimes. Linux x64 FFmpeg uses a pinned BtbN build and also needs glibc >= 2.28, kernel >= 4.18, and xz (Debian/Ubuntu: `sudo apt-get install -y tar xz-utils`). After upgrading, rerun `outform install ffmpeg` to replace the older x64 build that can crash on HLS streams. On Debian/Ubuntu, missing runtimes are installed with apt only when already root; otherwise follow the reported sudo command. Rerun setup after Homebrew upgrades to revalidate its executable. Windows x64 uses prebuilt binaries. Linux musl and other platforms lack fully supported video setup. The default model is pinned; only an explicit `WHISPER_MODEL` overrides it.
+- macOS FFmpeg/FFprobe are the portable jellyfin-ffmpeg 8.1.3-2 builds (GPL, no nonfree parts); rerun `outform install ffmpeg` after upgrading from 0.4.0 or earlier.
+- Apps that ship FFmpeg set `OUTFORM_FFMPEG` and `OUTFORM_FFPROBE` to absolute executable paths (both or neither; otherwise `INVALID_OPTIONS`). Outform then uses them for every FFmpeg/FFprobe run and yt-dlp's `--ffmpeg-location`, `install ffmpeg` downloads nothing, and `doctor --json` shows them under `provided`. An export the build cannot do fails with `MISSING_DEPENDENCY` naming the encoder or filter (`libmp3lame` for MP3, `zscale` for HDR tone-mapping); other exports still work.
 - npm installation and extraction do not download optional tools. Use explicit setup to prepare offline or CI environments.
 - Missing tools never crash the run for other source types; `outform doctor --json` reports exactly what is available.
 
@@ -91,17 +96,26 @@ outform --json 'https://www.instagram.com/reel/DfAZMAjseOQ/' # caption and order
 outform download 'https://www.instagram.com/p/BoHk1haB5tM/' --output ./media --json
 ```
 
-Supports public Instagram Reels/photos/carousels, X/Twitter videos, TikTok videos/photo slides, Pinterest videos/images/story pages, and Facebook/Vimeo videos. Reddit posts retain ordinary web extraction for readable discussions; use `outform download <reddit-post-url>` explicitly for media. Reddit may block anonymous requests. No account connection, browser cookies, or yt-dlp user configuration is used. Private, removed, restricted, and rate-limited posts return structured issues; do not promise that every public URL works.
+Supports public Instagram Reels/photos/carousels, X/Twitter videos, TikTok videos/photo slides, Pinterest videos/images/story pages, and Facebook/Vimeo videos. Share links (`instagram.com/share/…`, `reddit.com/r/<community>/s/…`) are followed to the post first; expired ones are refused with the address they reached. Facebook `/share/p/…` links and Instagram stories need a login, and `outform download` fails on them with `LOGIN_REQUIRED`. YouTube `watch?app=desktop&v=…` and `watch?list=…&v=…` links work. Reddit posts retain ordinary web extraction for readable discussions; use `outform download <reddit-post-url>` explicitly for media. Reddit may block anonymous requests. No account connection, browser cookies, or yt-dlp user configuration is used. Private, removed, restricted, and rate-limited posts return structured issues; do not promise that every public URL works.
 
 Use `download URL` for media and `download URL --audio` when the user wants only sound. Download reports support `--json` or `--text` (mutually exclusive). Advanced `--format mp4|mp3|original` overrides remain available; `--format mp3` is equivalent to `--audio`. Existing `--format md|txt|json` report options retain the default media export. Use `download --help` for focused help. Regular social extraction returns publisher text and media links without saving files. It does not transcribe audio, OCR images, or generate chapters. CDN links can expire. `download` saves media plus `metadata.json` in a new post folder beneath `./outform-downloads` or `--output <directory>`. Numbered filenames preserve order; repeated runs never overwrite previous downloads. TikTok photo posts include the slides and available soundtrack. Default exports save MP4 (H.264 + AAC) videos, MP3 audio and original images. Silent videos remain silent. `--format original` keeps source formats such as MKV/WebM without encoding. Limits: 50 items per post, 50 MB per image.
 
-JSON has `type: "media"`, `platform`, `id`, `title`, `description`, `author`, `thumbnail`, `source`, `uploadDate`, `media`, `directory`, and `issues`. Each asset has `id`, `index` (1-based), `kind`, `url`, `thumbnail`, `width`, `height`, `duration` (seconds), and `file` (absolute path after download). Missing fields are null; split-stream videos may have no direct URL. Always check `issues` and `file`: partial download failure keeps successful files. Any entry in `issues` causes a nonzero exit, even when every file was saved. Progress goes to stderr, manifest output to stdout.
+JSON has `type: "media"`, `platform`, `id`, `title`, `description`, `author`, `thumbnail`, `source`, `uploadDate`, `media`, `directory`, and `issues`. Each asset has `id`, `index` (1-based), `kind`, `url`, `thumbnail`, `width`, `height`, `duration` (seconds), and `file` (absolute path after download). Missing fields are null; split-stream videos may have no direct URL. Always check `issues` and `file`: partial download failure keeps successful files. Any entry in `issues` causes a nonzero exit, even when every file was saved. Progress goes to stderr, manifest output to stdout. Each item logs `  → Downloading video 1/2...`, then `  → Downloading video 1/2... 37%` lines at most about once a second while it transfers (whole percent, never decreasing, covering video and audio parts; absent when the size is unknown or the transfer is quick).
 
 Errors distinguish `MEDIA_RESTRICTED`, `MEDIA_NOT_FOUND`, `LOGIN_REQUIRED`, `RATE_LIMITED`, and `MEDIA_PROTECTED`; unknown failures remain `MEDIA_UNAVAILABLE` or `DOWNLOAD_FAILED`. Do not infer that a post is private from a generic access denial. Rate limits stop further downloads; wait before retrying. Partial downloads report the saved count and directory on stderr and preserve successful files in the manifest.
 
 Spotify episode/track URLs return available metadata and cover art. `download` supports only podcast episodes with an explicit public original-audio URL. Metadata and `--format original` downloads need no installed tools or account; default MP3 exports require `outform install ffmpeg`. Music, protected episodes, shows, and playlists are not downloadable; previews are never used as substitutes. Unsupported episode/track downloads fail before creating a folder; extraction retains available metadata with an issue. Audio streams to disk with no duration/file-size cap and a 15-minute request timeout. Spotify does not provide transcription or chapter generation.
 
 Use `outform install youtube ffmpeg` for other social downloads without installing Whisper. YouTube URLs also work with `download`; ordinary YouTube extraction retains transcript behavior. JS API: `download(url, { directory: "./media" })` returns the shared result with `json.media` and `issues`. `inspect()` checks local tools, not remote accessibility.
+
+## Content and responsibility
+
+Facts to pass on when a person asks, or when you save media for them:
+
+- Outform fetches only what a site gives a visitor who is not signed in. It sends no account, password or browser cookies, so anything that needs a login or a purchase, such as a private post or members-only media, is out of reach. It has no way to decrypt copy-protected (DRM) streams, and it does not download Spotify music.
+- What is read or saved still belongs to whoever made it or holds its rights; having a copy does not change that.
+- The person running outform is responsible for what they download and for how they use and share it. That outform can save something does not mean a particular use is allowed.
+- Downloads are saved on the person's own computer and nowhere else.
 
 ## Export formats and verified files
 
@@ -112,15 +126,25 @@ outform download "VIDEO_URL" --format original --output ./originals --json
 outform audio ./saved-video.mp4 --output ./audio --json
 ```
 
-Default downloads keep videos as videos; select MP3 explicitly when the user wants only sound. Outform prefers H.264/AAC streams at the best available resolution, preserves compatible MP4 bytes, repackages compatible streams, and encodes only incompatible tracks. HDR exports are tone-mapped to SDR. Encoding takes time and can slightly change quality; use original mode to avoid it. MP4/MP3 exports need FFmpeg/FFprobe, except image-only posts. Audio mode produces MP3, preferring an available audio-only source. Existing MP3 bytes are preserved; other formats are encoded at 192 kbps. Local `audio` conversion preserves the input and needs only `outform install ffmpeg`. Neither path needs Whisper/AI or uploads files. Existing Spotify music/protected-media restrictions still apply.
+Default downloads keep videos as videos; select MP3 explicitly when the user wants only sound. Outform prefers H.264 video with stereo AAC audio up to 1080p, measured on the shorter side (1080×1920 portrait stays full size; 4K landscape comes as 1920×1080); `--resolution <height>` / API `resolution` changes the cap, e.g. 2160 or 720. `--format original` takes the best available unless `--resolution` is given. It preserves compatible MP4 bytes, repackages compatible streams, and encodes only incompatible tracks. HDR exports are tone-mapped to SDR. Encoding takes time and can slightly change quality; use original mode to avoid it. MP4/MP3 exports need FFmpeg/FFprobe, except image-only posts. Audio mode produces MP3, preferring an available audio-only source. Existing MP3 bytes are preserved; other formats are encoded at 192 kbps. Local `audio` conversion preserves the input and needs only `outform install ffmpeg`. Neither path needs Whisper/AI or uploads files. Existing Spotify music/protected-media restrictions still apply.
 
 MP3 files are fully decoded and hashed before publication. MP4 exports are probed and hashed; full decoding is opt-in via the API. Photo items are omitted from audio selection; photo-only inputs, silent videos, and corrupt files fail clearly. Successful items remain available after partial failure; source item indexes remain unchanged. `sourceMedia` retains original media metadata; repackaged or converted items have a null direct URL. Exported video dimensions and duration describe the actual saved file. `artifact.inputSha256` identifies the bytes used as conversion input. Local conversion uses `platform: "local"`.
 
 Saved items expose `artifact`: bytes, SHA-256, actual probed content type/dimensions/duration/audio status when available, and verification level. `decode` means full native decoding; `probe` only inspects streams; `signature` checks image headers; `transport` means original podcast transfer checks when FFprobe is absent. Never claim full decoding from a probe, image signature, or checksum. Unknown metadata is null, unknown MIME is application/octet-stream. Images are not fully decoded.
 
-API: `download(url, {format: "mp3", directory, signal, maxBytes, maxDuration, maxItems, timeoutMs})` (`format` defaults to `"mp4"`; `"original"` preserves source formats) and `convertAudio(localPath, {directory, signal, maxBytes, maxDuration, timeoutMs})`. Native MP3 conversion always fully decodes; `verification: "decode"` also enables full audio/video decoding for ordinary downloads. Byte bounds apply per acquired input/output; duration bounds use seconds (encoder padding allows 0.25 seconds on converted files). The complete operation defaults to 15 minutes; audio/video have no default duration/byte cap. Existing image/item limits remain.
+API: `download(url, {format: "mp3", directory, signal, resolution, maxBytes, maxDuration, maxItems, timeoutMs})` (`format` defaults to `"mp4"`; `"original"` preserves source formats; `resolution` defaults to 1080 for MP4) and `convertAudio(localPath, {directory, signal, maxBytes, maxDuration, timeoutMs})`. Native MP3 conversion always fully decodes; `verification: "decode"` also enables full audio/video decoding for ordinary downloads. Byte bounds apply per acquired input/output; duration bounds use seconds (encoder padding allows 0.25 seconds on converted files). The complete operation defaults to 15 minutes; audio/video have no default duration/byte cap. Existing image/item limits remain.
 
 Ctrl-C/SIGTERM stop native child processes and remove staging files, retaining completed outputs; CLI exits 130/143. `DOWNLOAD_CANCELLED`, `DOWNLOAD_TIMEOUT`, `LIMIT_EXCEEDED`, and `VERIFICATION_FAILED` identify those failures. Before creating a result folder, errors throw; during saving, check the returned issues and files. A cached file should be passed to `convertAudio`, not re-downloaded from its original URL. A hosted caller owns its queue, retention and authorization separately.
+
+## MCP server
+
+When outform is connected as an MCP server (`outform mcp`), use its tools rather than the shell:
+
+- `outform_extract` with `source` (a public link or an absolute path; links to local or private network addresses are refused), `format` (`md`, `txt` or `json`) and optional `lang`. While the answer's `next` is not null, call again with `offset` set to `next`; each page holds at most 24 KB. A `json` page alone is not valid JSON: join the pages' `content` before parsing. Later pages come from the same extraction, which is kept for five minutes, one source at a time; if a call answers that it is no longer kept, start again at offset 0.
+- `outform_download` with `url` and optional `directory` (absolute), `audio`, `resolution` and `maxItems`. It saves under `~/Downloads/Outform` by default and answers each saved file's absolute path in `media[].file`.
+- `outform_feedback` with `category`, `subject` and `message`, as described under Feedback below.
+
+Read each answer's `summary` first. A failed call answers `{ "ok": false, "error": { "code", "message", "setupCommand"? } }`; a `setupCommand` installs what is missing: run it in a terminal, or ask the person to. Cancelling a call stops it and keeps the files already saved. Add the server to a host with `claude mcp add outform -- outform mcp` or `codex mcp add outform -- outform mcp`; downloads can outlast Codex's 300-second call limit unless its `tool_timeout_sec` is raised.
 
 ## JS API
 

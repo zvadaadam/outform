@@ -73,7 +73,7 @@ describe("public media network policy", () => {
           connected.push({host:options.hostname,identity:options.headers.Host});
           const response = Readable.from([Buffer.from('image bytes')]);
           response.statusCode = options.path === '/ok' ? 200 : 302;
-          response.headers = response.statusCode === 200 ? {'content-type':'image/png'} : {location:options.path === '/literal' ? 'http://127.0.0.1/secret' : 'http://private.example/secret'};
+          response.headers = response.statusCode === 200 ? {'content-type':'image/png'} : {location:options.path === '/literal' ? 'http://127.0.0.1/secret' : options.path === '/share' ? '/ok' : 'http://private.example/secret'};
           onResponse(response);
         };
         return req;
@@ -85,7 +85,10 @@ describe("public media network policy", () => {
         try { await publicFetch(url, {signal:AbortSignal.timeout(1000)}); } catch(error) { errors.push(error.message); }
       }
       const good = await publicFetch('http://public.example/ok', {signal:AbortSignal.timeout(1000)});
-      console.log(JSON.stringify({errors,connected,resolved,body:await good.text()}));
+      const body = await good.text();
+      const before = connected.length;
+      const shared = await publicFetch('http://public.example/share', {signal:AbortSignal.timeout(1000),redirect:'manual'});
+      console.log(JSON.stringify({errors,connected:connected.slice(0, 3),resolved:resolved.slice(0, 5),body,manual:{status:shared.status,location:shared.headers.get('location'),requests:connected.length - before}}));
     `;
     const proc = Bun.spawn(["node", "--input-type=module", "-e", script], { stdout: "pipe", stderr: "pipe" });
     const output = await new Response(proc.stdout).text();
@@ -109,5 +112,7 @@ describe("public media network policy", () => {
       "public.example",
     ]);
     expect(data.body).toBe("image bytes");
+    // Manual mode answers the redirect itself and does not request where it points.
+    expect(data.manual).toEqual({ status: 302, location: "/ok", requests: 1 });
   });
 });

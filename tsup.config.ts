@@ -11,4 +11,6 @@ export default defineConfig({
   clean: true,
   dts: { entry: "src/index.ts" },
   outDir: "dist",
+  // The MCP server embeds the skills it serves.
+  loader: { ".md": "text" },
 });

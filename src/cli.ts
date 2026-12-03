@@ -29,6 +29,21 @@ import packageJson from "../package.json" with { type: "json" };
 
 const { version } = packageJson;
 
+const MCP_HELP = `
+MCP server:
+  outform mcp serves three tools to an agent host over stdio:
+    outform_extract   read a public link or a local file, in pages of up to 24 KB
+    outform_download  save a public post's media as files, under ~/Downloads/Outform by default
+    outform_feedback  tell the Outform team what was broken, confusing or notably good
+  It also serves the outform and outform-feedback skills, at skill://<name>/SKILL.md.
+  Add it to a host:
+    claude mcp add outform -- outform mcp
+    codex mcp add outform -- outform mcp
+  A download can take minutes, so let the host wait for long calls. Codex stops a call after
+  300 s unless tool_timeout_sec is raised under [mcp_servers.outform] in ~/.codex/config.toml.
+  Protocol messages go to stdout and logs to stderr; the server exits when stdin closes.
+`.trim();
+
 const HELP = `
 outform - curl for AI-ready content
 
@@ -36,12 +51,13 @@ Give it a URL or file path. Get back clean content for humans, scripts, and codi
 
 Usage:
   outform <source> [options]
-  outform download <url> [--audio] [--output <directory>] [--json|--text]
+  outform download <url> [--audio] [--resolution <height>] [--output <directory>] [--json|--text]
   outform audio <file> [--output <directory>] [--json|--text]
   outform [options]      Read a URL or file path from stdin
   outform doctor [--json]
   outform install [target ...] [--dry-run] [--json]
   outform feedback --message "<feedback>" [--json]
+  outform mcp
   outform --check
   outform --help
 
@@ -61,6 +77,7 @@ Options:
   --lang <code>            Caption language for YouTube (default: en)
   --provider <name>        Chapter provider for --chapters (claude|codex|none)
   --format <format>        Extraction: md|txt|json; download: mp4|mp3|original
+  --resolution <height>    Largest video to download, by its shorter side (default 1080)
   --check                  Alias for human-readable doctor output
   --version                Show version
   --help                   Show this help
@@ -72,14 +89,19 @@ Commands:
   feedback                 Send feedback or a failed-task report; see feedback --help
   download                 Save MP4 videos, MP3 audio and original images; see download --help
   audio                    Convert a local audio/video file to MP3 without downloading
+  mcp                      Serve outform's tools to an agent host over MCP; see mcp --help
 
 Media downloads:
   Instagram, X/Twitter, TikTok, Pinterest, Facebook, Reddit, Vimeo, and YouTube post/video URLs.
+  Share links (instagram.com/share/..., reddit.com/r/<name>/s/...) are followed to the post.
   Spotify public podcast audio also works; no music or preview downloads.
   Saves media and metadata.json under ./outform-downloads, or --output <directory>.
   MP4/MP3 exports require ffmpeg/ffprobe; run outform install ffmpeg. Ctrl-C removes temporary files.
+  To use your own FFmpeg, set OUTFORM_FFMPEG and OUTFORM_FFPROBE to absolute paths; install then downloads none.
   Use --format original to preserve source formats, including tool-free Spotify originals.
   Each post gets its own folder. Restricted, removed, or rate-limited posts may be unavailable.
+
+${MCP_HELP}
 
 Setup prerequisites:
   macOS: Homebrew with a compatible Whisper bottle.
@@ -115,20 +137,26 @@ outform download <url> [options]
 Save public media and metadata.json in a new folder under ./outform-downloads.
 By default, save MP4 videos, MP3 audio and original images.
 
-  --audio            Save audio only as MP3; skip photos
-  --output <dir>     Parent directory for saved files
-  --json             Print the download report as JSON
-  --text             Print the download report as plain text
+  --audio               Save audio only as MP3; skip photos
+  --resolution <height> Largest video to fetch, by its shorter side (default 1080)
+  --output <dir>        Parent directory for saved files
+  --json                Print the download report as JSON
+  --text                Print the download report as plain text
 
 Advanced formats:
-  --format original  Preserve source formats, including MKV/WebM
+  --format original  Preserve source formats, including MKV/WebM; best available
+                     resolution unless --resolution is given
   --format mp4       Explicitly select the default export
   --format mp3       Same as --audio
+
+Videos are fetched up to 1080p by default. The limit applies to the shorter side,
+so 1080x1920 portrait video keeps its full size. Use --resolution 2160 or 720 to change it.
 
 Compatible MP4/MP3 files are preserved. Other media is repackaged or converted;
 encoding can take time and slightly change quality. Original mode avoids encoding.
 Silent videos remain silent. Audio-only export requires an audio track.
 Use outform install youtube ffmpeg to prepare downloads without Whisper.
+Set OUTFORM_FFMPEG and OUTFORM_FFPROBE (absolute paths, both or neither) to use your own FFmpeg.
 Spotify originals and image-only posts do not need FFmpeg.
 Restricted, removed or rate-limited posts may be unavailable.
 Ctrl-C cancels work and removes temporary files; completed files remain.
@@ -137,6 +165,7 @@ Examples:
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --audio --json
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --format original
+  outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --resolution 2160
 `.trim();
 
 const AUDIO_HELP = `
@@ -204,6 +233,14 @@ function resolveMediaFormat(values: Record<string, unknown>, converting: boolean
   if ((values.audio || converting) && format && format !== "mp3")
     throw new Error("Audio export produces MP3. Use --format mp3, or omit --audio to keep the video.");
   return format ?? (values.audio || converting ? "mp3" : "mp4");
+}
+
+function resolveResolution(values: Record<string, unknown>): number | undefined {
+  const resolution = values.resolution as string | undefined;
+  if (resolution === undefined) return undefined;
+  if (!/^\d+$/.test(resolution) || !Number.isSafeInteger(Number(resolution)) || Number(resolution) === 0)
+    throw new Error(`Invalid --resolution: ${resolution}. Use a height in pixels, such as 720 or 2160.`);
+  return Number(resolution);
 }
 
 function resolveChapters(values: Record<string, unknown>): boolean {
@@ -291,6 +328,16 @@ async function runSetupCommand(requested: string[], shouldRun: boolean, jsonOutp
 }
 
 export async function run(args: string[]): Promise<void> {
+  if (args[0] === "mcp") {
+    if (args.includes("--help") || args.includes("-h")) {
+      process.stdout.write(MCP_HELP + "\n");
+      return;
+    }
+    // Loaded only here, so every other command starts without the MCP SDK.
+    const { serveMcp } = await import("./mcp");
+    await serveMcp(args.slice(1));
+    return;
+  }
   if (args[0] === "feedback") {
     try {
       await runFeedbackCommand(args.slice(1));
@@ -321,6 +368,7 @@ export async function run(args: string[]): Promise<void> {
         text: { type: "boolean", default: false },
         output: { type: "string" },
         format: { type: "string" },
+        resolution: { type: "string" },
         lang: { type: "string", default: "en" },
         provider: { type: "string" },
         run: { type: "boolean", default: false },
@@ -383,6 +431,10 @@ export async function run(args: string[]): Promise<void> {
     );
     return;
   }
+  if (values.resolution !== undefined && !downloading) {
+    cliError(new Error("Use --resolution with outform download."), values.json);
+    return;
+  }
   if ((downloading || converting) && (values.chapters || values.provider || values.raw || positionals.length > 2)) {
     cliError(
       new Error(
@@ -410,10 +462,12 @@ export async function run(args: string[]): Promise<void> {
   let chaptersRequested: boolean;
   let provider: ExtractProvider | undefined;
   let mediaFormat: DownloadOptions["format"];
+  let resolution: number | undefined;
 
   try {
     format = resolveFormat(values, downloading || converting);
     if (downloading || converting) mediaFormat = resolveMediaFormat(values, converting);
+    resolution = resolveResolution(values);
     chaptersRequested = resolveChapters(values);
     provider = resolveProvider(values, chaptersRequested);
   } catch (error) {
@@ -449,7 +503,7 @@ export async function run(args: string[]): Promise<void> {
       const saveOptions = { directory: options.output, logger: createStderrLogger(), signal: controller.signal };
       const result = converting
         ? await convertAudio(url, saveOptions)
-        : await download(url, { ...saveOptions, format: mediaFormat });
+        : await download(url, { ...saveOptions, format: mediaFormat, resolution });
       await emitOutput(render(result, options.format));
       if (result.issues.length) {
         const saved = result.json.media.filter((asset) => asset.file).length;

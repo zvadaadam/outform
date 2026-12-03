@@ -3,8 +3,8 @@ import { pipeline } from "node:stream/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { spawn, waitForResult } from "../../utils/process";
-import { mediaError } from "../../errors";
+import { spawn, toolPath, waitForResult } from "../../utils/process";
+import { OutformError, mediaError } from "../../errors";
 import { logProgress, type ExtractLogger } from "../../utils/log";
 import { record, records, text, number, type MediaFileInfo, type MediaSaveOptions } from "./metadata";
 
@@ -15,16 +15,40 @@ const LOCAL_INPUT = [
   "mov,matroska,webm,mp3,ogg,flac,wav,aac,avi,flv,mpeg,mpegts,asf,aiff",
 ];
 
+/** What each optional FFmpeg part is needed for, when a build lacks it. */
+const NEEDED_FOR: Record<string, string> = {
+  libmp3lame: "MP3 export",
+  libx264: "MP4 video encoding",
+  aac: "MP4 audio encoding",
+  zscale: "HDR-to-SDR tone-mapping",
+  tonemap: "HDR-to-SDR tone-mapping",
+};
+
 async function run(command: string, args: string[], source: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const result = await waitForResult(spawn([command, ...args], { signal }));
   signal.throwIfAborted();
-  if (result.exitCode !== 0)
+  if (result.exitCode !== 0) {
+    // A build without an encoder or filter says so; name it instead of calling the media unreadable.
+    const missing =
+      /Unknown encoder '([^']+)'/.exec(result.stderr)?.[1] ?? /No such filter: '([^']+)'/.exec(result.stderr)?.[1];
+    if (missing) {
+      const kind = result.stderr.includes("Unknown encoder") ? "encoder" : "filter";
+      throw new OutformError({
+        code: "MISSING_DEPENDENCY",
+        capability: "media",
+        urlType: "media",
+        url: source,
+        dependency: missing,
+        message: `This FFmpeg (${toolPath("ffmpeg")}) has no ${missing} ${kind}, which ${NEEDED_FOR[missing] ?? "this export"} needs. Other exports still work; use an FFmpeg build that includes ${missing}.`,
+      });
+    }
     throw mediaError(
       `${command} could not read or process this media. The file may be corrupt or unsupported.`,
       source,
       "VERIFICATION_FAILED",
     );
+  }
   return result.stdout;
 }
 
@@ -186,7 +210,7 @@ export async function convertMediaAudio(
   const output = join(directory, "audio.mp3");
   if (original.contentType === "audio/mpeg" && original.kind === "audio") {
     await pipeline(createReadStream(file), createWriteStream(output, { flags: "wx" }), { signal });
-  } else
+  } else {
     await run(
       "ffmpeg",
       [
@@ -216,6 +240,7 @@ export async function convertMediaAudio(
       source,
       signal,
     );
+  }
   const artifact = await verifyMediaFile(output, "audio", source, { ...options, verification: "decode" }, signal, true);
   const expectedDuration = original.audioDuration ?? (original.kind === "audio" ? original.duration : null);
   if (

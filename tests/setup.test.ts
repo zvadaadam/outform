@@ -8,7 +8,6 @@ import {
   type SetupPlan,
 } from "../src/setup";
 import { installHintsFor, manualInstallHintsFor } from "../src/utils/deps";
-
 describe("ytDlpAssetName", () => {
   test("maps linux architectures to standalone binaries", () => {
     expect(ytDlpAssetName("linux", "x64")).toBe("yt-dlp_linux");

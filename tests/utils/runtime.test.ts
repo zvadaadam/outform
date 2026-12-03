@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { zipSync, strToU8 } from "fflate";
 import assets from "../../src/utils/tool-assets.json";
-import { findWhisperModel, hasCommand } from "../../src/utils/deps";
+import { findWhisperModel, formatDoctorReport, hasCommand, probeEnvironment } from "../../src/utils/deps";
 import {
   hasManagedTool,
   managedToolDirectory,
@@ -16,6 +16,7 @@ import {
   waitForResult,
 } from "../../src/utils/process";
 import { getSetupPlans, installTargets } from "../../src/setup";
+import { createManagedTools } from "../fixtures/tools";
 
 // These executable fixtures exercise Unix process resolution; Windows binaries are covered by setup CI.
 describe.skipIf(process.platform === "win32")("owned extraction runtimes", () => {
@@ -24,6 +25,8 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
   const original = { ...process.env };
   let fetchSpy: ReturnType<typeof spyOn> | undefined;
   const hashes = { ...assets.deno.sha256 };
+  const macAssets = assets.ffmpeg.darwin.assets as Record<string, { name: string; sha256: string }>;
+  const macHashes = Object.fromEntries(Object.entries(macAssets).map(([arch, asset]) => [arch, asset.sha256]));
 
   async function executable(path: string, body: string) {
     await mkdir(dirname(path), { recursive: true });
@@ -38,13 +41,16 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
     process.env.OUTFORM_TOOLS_DIR = join(root, "managed");
     process.env.PATH = host;
     delete process.env.WHISPER_MODEL;
+    delete process.env.OUTFORM_FFMPEG;
+    delete process.env.OUTFORM_FFPROBE;
   });
 
   afterEach(async () => {
     fetchSpy?.mockRestore();
     fetchSpy = undefined;
     Object.assign(assets.deno.sha256, hashes);
-    for (const name of ["OUTFORM_TOOLS_DIR", "PATH", "WHISPER_MODEL"]) {
+    for (const [arch, asset] of Object.entries(macAssets)) asset.sha256 = macHashes[arch]!;
+    for (const name of ["OUTFORM_TOOLS_DIR", "PATH", "WHISPER_MODEL", "OUTFORM_FFMPEG", "OUTFORM_FFPROBE"]) {
       if (original[name] === undefined) delete process.env[name];
       else process.env[name] = original[name];
     }
@@ -97,7 +103,136 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
     expect((await getSetupPlans(["deno"]))[0]?.steps?.[0]?.kind).toBe("zip");
   });
 
-  test("upgrades legacy FFmpeg only on Linux x64 while preserving other platforms' receipts", async () => {
+  test("uses caller-provided FFmpeg and FFprobe for every run, doctor and install, without downloading", async () => {
+    const ffmpeg = join(root, "app", "bin", "media-encoder");
+    const ffprobe = join(root, "app", "probe", "media-probe");
+    await executable(ffmpeg, 'echo "ffmpeg version 9.0 provided"');
+    await executable(ffprobe, 'echo "ffprobe version 9.0 provided"');
+    process.env.OUTFORM_FFMPEG = ffmpeg;
+    process.env.OUTFORM_FFPROBE = ffprobe;
+    fetchSpy = spyOn(globalThis, "fetch");
+
+    expect(toolPath("ffmpeg")).toBe(ffmpeg);
+    expect(toolPath("ffprobe")).toBe(ffprobe);
+    expect((await waitForResult(spawn(["ffmpeg", "-version"]))).stdout).toContain("ffmpeg version 9.0 provided");
+    expect((await waitForResult(spawn(["ffprobe", "-version"]))).stdout).toContain("ffprobe version 9.0 provided");
+    expect(await hasCommand("ffmpeg")).toBe(true);
+    expect(await hasCommand("ffprobe")).toBe(true);
+
+    const report = await probeEnvironment();
+    expect(report.tools.find((tool) => tool.id === "ffmpeg")).toMatchObject({
+      found: true,
+      provided: { ffmpeg, ffprobe },
+    });
+    expect(formatDoctorReport(report)).toContain(`✓ provided ffmpeg`);
+    expect(formatDoctorReport(report)).toContain(`${ffmpeg}, ${ffprobe}`);
+
+    const plan = (await getSetupPlans(["ffmpeg"]))[0];
+    expect(plan).toMatchObject({ installed: true, steps: [] });
+    expect(await installTargets(["ffmpeg"])).toEqual({ ready: true, results: [{ target: "ffmpeg", status: "ready" }] });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    // Nothing is recorded or installed in the managed tool directory.
+    expect(await Bun.file(join(managedToolDirectory("ffmpeg"), "receipt.json")).exists()).toBe(false);
+  });
+
+  test.each([
+    [{ OUTFORM_FFMPEG: "/opt/app/ffmpeg" }, "OUTFORM_FFMPEG is set without OUTFORM_FFPROBE"],
+    [{ OUTFORM_FFPROBE: "/opt/app/ffprobe" }, "OUTFORM_FFPROBE is set without OUTFORM_FFMPEG"],
+    [{ OUTFORM_FFMPEG: "bin/ffmpeg", OUTFORM_FFPROBE: "/opt/app/ffprobe" }, "OUTFORM_FFMPEG must be an absolute path"],
+  ])("refuses an incomplete FFmpeg override %j in doctor and install", async (variables, message) => {
+    Object.assign(process.env, variables);
+    fetchSpy = spyOn(globalThis, "fetch");
+    expect(await hasCommand("ffmpeg")).toBe(false);
+    const report = await probeEnvironment();
+    expect(report.tools.find((tool) => tool.id === "ffmpeg")?.found).toBe(false);
+    expect(report.recommendedActions[0]).toContain(message);
+    await expect(getSetupPlans(["ffmpeg"])).rejects.toThrow(message);
+    const install = await installTargets(["ffmpeg"]);
+    expect(install.ready).toBe(false);
+    expect(install.results[0]?.issue?.message).toContain(message);
+    expect(install.results[0]?.issue?.message).not.toContain("..");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test("reports a provided FFmpeg path that is not an executable file", async () => {
+    process.env.OUTFORM_FFMPEG = join(root, "missing", "ffmpeg");
+    process.env.OUTFORM_FFPROBE = join(root, "missing", "ffprobe");
+    const install = await installTargets(["ffmpeg"]);
+    expect(install.results[0]?.issue?.message).toContain(
+      `OUTFORM_FFMPEG points to ${join(root, "missing", "ffmpeg")}, which is not an executable file`,
+    );
+  });
+
+  test("the tool fixture never writes over a provided FFmpeg pair", async () => {
+    const [ffmpeg, ffprobe] = [join(root, "app", "ffmpeg"), join(root, "app", "ffprobe")];
+    await executable(ffmpeg, "exit 1");
+    await executable(ffprobe, "exit 2");
+    const before = [await readFile(ffmpeg, "utf8"), await readFile(ffprobe, "utf8")];
+    process.env.OUTFORM_FFMPEG = ffmpeg;
+    process.env.OUTFORM_FFPROBE = ffprobe;
+    const tools = await createManagedTools(["yt-dlp", "ffmpeg", "ffprobe"]);
+    try {
+      expect([await readFile(ffmpeg, "utf8"), await readFile(ffprobe, "utf8")]).toEqual(before);
+      for (const command of ["yt-dlp", "ffmpeg", "ffprobe"]) {
+        expect(tools.path(command).startsWith(`${tools.root}/`)).toBe(true);
+        expect(await readFile(tools.path(command), "utf8")).toStartWith("#!/bin/sh\nprintf");
+      }
+      expect(tools.env).toMatchObject({ OUTFORM_FFMPEG: "", OUTFORM_FFPROBE: "" });
+    } finally {
+      await rm(tools.root, { recursive: true, force: true });
+    }
+  });
+
+  test("doctor does not call a provided pair found when its FFprobe path is missing", async () => {
+    const ffmpeg = join(root, "app", "bin", "media-encoder");
+    await executable(ffmpeg, 'echo "ffmpeg version 9.0 provided"');
+    process.env.OUTFORM_FFMPEG = ffmpeg;
+    process.env.OUTFORM_FFPROBE = join(root, "missing", "ffprobe");
+    const report = await probeEnvironment();
+    expect(report.tools.find((tool) => tool.id === "ffmpeg")?.found).toBe(false);
+    expect(formatDoctorReport(report)).not.toContain("✓ provided");
+  });
+
+  test.skipIf(process.platform !== "darwin")(
+    "macOS installs the pinned jellyfin-ffmpeg archive and records its two executables",
+    async () => {
+      const plan = (await getSetupPlans(["ffmpeg"]))[0];
+      const asset = macAssets[process.arch]!;
+      expect(plan?.steps).toEqual([
+        {
+          kind: "tar",
+          url: `https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/${asset.name}`,
+          sha256: asset.sha256,
+          destination: dirname(toolPath("ffmpeg")),
+          label: "ffmpeg/ffprobe jellyfin-8.1.3-2",
+          directory: "",
+          files: ["ffmpeg", "ffprobe"],
+        },
+      ]);
+      // An archive shaped like Jellyfin's: both executables at its root.
+      const staging = join(root, "archive");
+      for (const command of ["ffmpeg", "ffprobe"])
+        await executable(join(staging, command), `echo "${command} version 8.1.3-Jellyfin"`);
+      const archive = join(root, "ffmpeg.tar.xz");
+      expect(
+        (await waitForResult(spawn(["/usr/bin/tar", "-cJf", archive, "-C", staging, "ffmpeg", "ffprobe"]))).exitCode,
+      ).toBe(0);
+      const bytes = await readFile(archive);
+      asset.sha256 = createHash("sha256").update(bytes).digest("hex");
+      const requested: string[] = [];
+      fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        requested.push(String(input));
+        return new Response(bytes);
+      });
+      process.env.PATH = `${host}:/usr/bin:/bin`;
+      expect((await installTargets(["ffmpeg"])).ready).toBe(true);
+      expect(requested.map((url) => basename(url))).toEqual([asset.name]);
+      expect(await hasManagedTool("ffmpeg")).toBe(true);
+      expect((await waitForResult(spawn(["ffprobe", "-version"]))).stdout).toContain("ffprobe version 8.1.3-Jellyfin");
+    },
+  );
+
+  test("upgrades legacy FFmpeg on Linux x64 and macOS while preserving other platforms' receipts", async () => {
     const directory = join(process.env.OUTFORM_TOOLS_DIR!, "ffmpeg", "b6.1.1", `${process.platform}-${process.arch}`);
     const files: Record<string, string> = {};
     for (const command of ["ffmpeg", "ffprobe"]) {
@@ -118,7 +253,7 @@ describe.skipIf(process.platform === "win32")("owned extraction runtimes", () =>
         files,
       }),
     );
-    const needsUpgrade = process.platform === "linux" && process.arch === "x64";
+    const needsUpgrade = (process.platform === "linux" && process.arch === "x64") || process.platform === "darwin";
     expect(await hasManagedTool("ffmpeg")).toBe(!needsUpgrade);
     expect(await hasManagedTool("ffprobe")).toBe(!needsUpgrade);
     expect((await getSetupPlans(["ffmpeg"]))[0]?.installed).toBe(!needsUpgrade);

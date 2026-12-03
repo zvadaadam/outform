@@ -1,15 +1,16 @@
 import { mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { hasCommand } from "../utils/deps";
-import { mediaPlatform, type MediaPlatform } from "../utils/url";
-import { logProgress, silentLogger, type ExtractLogger } from "../utils/log";
+import { providedFfmpeg } from "../utils/process";
+import { loginOnlyLink, mediaPlatform, shareLinkPlatform, type MediaPlatform } from "../utils/url";
+import { logProgress, progressReporter, silentLogger, type ExtractLogger } from "../utils/log";
 import { OutformError, mediaError, missingDependencyIssue, invalidOptionsIssue } from "../errors";
 import type { MediaResult, ResolvedMedia, MediaSaveOptions } from "./media/metadata";
 import { loadYtDlpInfo, resolveYtDlpInfo, downloadYtDlpMedia } from "./media/yt-dlp";
 import { resolveTikTok } from "./media/tiktok";
 import { resolvePinterest } from "./media/pinterest";
 import { resolveSpotify } from "./media/spotify";
-import { downloadHttpMedia } from "./media/http";
+import { downloadHttpMedia, resolveShareLink } from "./media/http";
 import { checkDuration, convertMediaAudio, convertMediaVideo, hashMediaFile, verifyMediaFile } from "./media/files";
 export type { MediaAsset, MediaResult } from "./media/metadata";
 
@@ -18,8 +19,27 @@ export function mediaDependencies(platform: MediaPlatform | null): string[] {
   return platform === "youtube" ? ["yt-dlp", "deno"] : ["yt-dlp"];
 }
 
-async function loadMedia(url: string, logger: ExtractLogger, signal?: AbortSignal): Promise<ResolvedMedia> {
+async function loadMedia(
+  link: string,
+  logger: ExtractLogger,
+  signal?: AbortSignal,
+  publicOnly = false,
+): Promise<ResolvedMedia> {
   signal?.throwIfAborted();
+  let url = link;
+  const shared = shareLinkPlatform(link);
+  if (shared) {
+    logProgress("Opening share link...", logger);
+    url = await resolveShareLink(link, signal);
+    // Only a post on the share link's own platform counts, never another site's address it redirects to.
+    if (!loginOnlyLink(url) && (shareLinkPlatform(url) || mediaPlatform(url) !== shared))
+      throw mediaError(
+        `The share link led to ${url}, not to a post outform can save. It may have expired or need a login, which outform does not use. Open it in a browser and copy the post's address.`,
+        link,
+      );
+  }
+  const login = loginOnlyLink(url);
+  if (login) throw mediaError(login, link, "LOGIN_REQUIRED");
   const platform = mediaPlatform(url);
   if (!platform)
     throw mediaError(
@@ -42,18 +62,23 @@ async function loadMedia(url: string, logger: ExtractLogger, signal?: AbortSigna
   logProgress(`Reading public ${platform} media...`, logger);
   switch (platform) {
     case "tiktok":
-      return resolveTikTok(url, signal);
+      return resolveTikTok(url, signal, publicOnly);
     case "pinterest":
-      return resolvePinterest(url, signal);
+      return resolvePinterest(url, signal, publicOnly);
     case "spotify":
       return resolveSpotify(url, signal);
     default:
-      return resolveYtDlpInfo(await loadYtDlpInfo(url, platform, url, signal), url, platform);
+      return resolveYtDlpInfo(await loadYtDlpInfo(url, platform, url, signal, publicOnly), url, platform);
   }
 }
 
-export async function extractMedia(url: string, logger: ExtractLogger = silentLogger): Promise<MediaResult> {
-  return (await loadMedia(url, logger)).result;
+export async function extractMedia(
+  url: string,
+  logger: ExtractLogger = silentLogger,
+  signal?: AbortSignal,
+  publicOnly = false,
+): Promise<MediaResult> {
+  return (await loadMedia(url, logger, signal, publicOnly)).result;
 }
 
 function failureFor(error: unknown, source: string, signal?: AbortSignal): OutformError {
@@ -80,7 +105,9 @@ async function operation(
   options: MediaSaveOptions,
   run: (options: MediaSaveOptions & { signal: AbortSignal }) => Promise<MediaResult>,
 ) {
-  for (const key of ["maxBytes", "maxDuration", "maxItems", "timeoutMs"] as const) {
+  // A half-set or relative OUTFORM_FFMPEG/OUTFORM_FFPROBE is refused before any request is made.
+  providedFfmpeg();
+  for (const key of ["maxBytes", "maxDuration", "maxItems", "resolution", "timeoutMs"] as const) {
     const value = options[key];
     if (
       value !== undefined &&
@@ -123,7 +150,7 @@ export async function downloadMedia(
   options: MediaSaveOptions = {},
 ): Promise<MediaResult> {
   return operation(url, options, async (controlled) =>
-    saveMedia(await loadMedia(url, logger, controlled.signal), directory, logger, controlled),
+    saveMedia(await loadMedia(url, logger, controlled.signal, options.publicOnly), directory, logger, controlled),
   );
 }
 
@@ -195,6 +222,8 @@ async function saveMedia(
   if (options.maxItems !== undefined && result.media.length > options.maxItems)
     throw mediaError(`This post exceeds the ${options.maxItems}-item limit.`, url, "LIMIT_EXCEEDED");
   const nativeFiles = result.media.some((asset) => asset.kind !== "image");
+  // Checked when the operation started; here only to name a provided file that is missing.
+  const provided = nativeFiles ? providedFfmpeg() : null;
   const exporting = nativeFiles && options.format !== "original";
   const needsFfmpeg =
     exporting ||
@@ -210,17 +239,21 @@ async function saveMedia(
         ? "ffprobe"
         : null;
   if (missing) {
-    throw new OutformError(
-      missingDependencyIssue({
-        capability: "media",
-        dependency: missing,
-        setupTarget: "ffmpeg",
-        installHints: ["outform install ffmpeg"],
-        message: `${missing} is required for this export. Run \`outform install ffmpeg\` and retry.`,
-        url,
-        urlType: "media",
-      }),
-    );
+    const variable = `OUTFORM_${missing.toUpperCase()}`;
+    const issue = missingDependencyIssue({
+      capability: "media",
+      dependency: missing,
+      setupTarget: "ffmpeg",
+      installHints: provided ? [`Set ${variable} to an executable ${missing} file`] : ["outform install ffmpeg"],
+      message: provided
+        ? `${variable} points to ${provided[missing]}, which is not an executable file.`
+        : `${missing} is required for this export. Run \`outform install ffmpeg\` and retry.`,
+      url,
+      urlType: "media",
+    });
+    // outform install never replaces caller-provided executables.
+    if (provided) delete issue.setupCommand;
+    throw new OutformError(issue);
   }
   await mkdir(resolve(directory), { recursive: true });
   const safeId = result.id.replace(/[^\w-]/g, "_").slice(0, 80) || "post";
@@ -231,14 +264,14 @@ async function saveMedia(
     try {
       options.signal.throwIfAborted();
       checkDuration(asset.duration, options, url);
-      logProgress(
-        `${result.platform === "local" ? "Converting" : "Downloading"} ${asset.kind} ${asset.index}/${lastIndex}...`,
-        logger,
-      );
+      const step = `${result.platform === "local" ? "Converting" : "Downloading"} ${asset.kind} ${asset.index}/${lastIndex}...`;
+      const position = { item: asset.index, items: lastIndex };
+      logProgress(step, logger, position);
+      const progress = progressReporter(step, position, logger);
       const transfer = transfers.get(asset.index);
       if (!transfer) throw new Error("No download instructions were returned for this item.");
       let file: string;
-      if (transfer.type === "yt-dlp") file = await downloadYtDlpMedia(transfer.info, stage, url, options);
+      if (transfer.type === "yt-dlp") file = await downloadYtDlpMedia(transfer.info, stage, url, options, progress);
       else if (transfer.type === "file") file = transfer.path;
       else {
         if (asset.kind === "video") throw new Error("Direct video downloads are not supported by this provider.");
@@ -246,7 +279,7 @@ async function saveMedia(
         let failure: unknown = new Error("No media URL was returned.");
         for (const candidate of transfer.candidates) {
           try {
-            saved = await downloadHttpMedia(candidate.url, asset.kind, stage, url, options);
+            saved = await downloadHttpMedia(candidate.url, asset.kind, stage, url, options, progress);
             asset.url = candidate.url;
             asset.width = candidate.width ?? null;
             asset.height = candidate.height ?? null;
@@ -284,7 +317,14 @@ async function saveMedia(
         asset.height = converted.artifact.height;
         asset.duration = converted.artifact.duration;
         file = converted.file;
-      } else asset.artifact = await verifyMediaFile(file, asset.kind, url, options, options.signal, canProbe);
+      } else {
+        asset.artifact = await verifyMediaFile(file, asset.kind, url, options, options.signal, canProbe);
+        // The details describe the best rendition; a resolution limit can save a smaller one.
+        if (asset.kind === "video" && asset.artifact.width && asset.artifact.height) {
+          asset.width = asset.artifact.width;
+          asset.height = asset.artifact.height;
+        }
+      }
       options.signal.throwIfAborted();
       const destination = join(
         result.directory,
