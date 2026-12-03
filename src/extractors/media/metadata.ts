@@ -42,6 +42,11 @@ export interface MediaSaveOptions {
   maxItems?: number;
   timeoutMs?: number;
   verification?: "probe" | "decode";
+  /**
+   * Keep yt-dlp to the sites it has an extractor for, so a post cannot send it to an arbitrary address. For a caller
+   * that passes on links it did not choose, such as an agent.
+   */
+  publicOnly?: boolean;
 }
 export interface MediaResult {
   platform: MediaPlatform | "local";

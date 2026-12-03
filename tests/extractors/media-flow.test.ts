@@ -184,6 +184,36 @@ describe("social CLI and API downloads", () => {
     }
   });
 
+  test("publicOnly keeps yt-dlp to the sites it has an extractor for; without it, its arguments are as before", async () => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response(png, { headers: { "Content-Type": "image/png" } }) });
+    try {
+      const f = await fixture([photo("one", server.url.href)]);
+      // The arguments of the one metadata call (the one without --load-info-json) that a script makes.
+      const metadataCall = async (code: string) => {
+        await rm(f.calls, { force: true });
+        await f.run(["-e", `import { extract, download } from './src/index.ts'; ${code}; console.log("{}")`]);
+        const lines = (await readFile(f.calls, "utf8")).trim().split("\n");
+        return lines.filter((line) => !line.includes("--load-info-json"));
+      };
+      const [link, directory] = [JSON.stringify(source), JSON.stringify(f.output)];
+      for (const code of [
+        `await extract(${link}, { publicOnly: true })`,
+        `await download(${link}, { directory: ${directory}, publicOnly: true })`,
+      ]) {
+        const calls = await metadataCall(code);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toContain("--use-extractors default,-generic ");
+      }
+      for (const code of [`await extract(${link})`, `await download(${link}, { directory: ${directory} })`]) {
+        const calls = await metadataCall(code);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).not.toContain("--use-extractors");
+      }
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("falls back to another source image when the original URL has expired", async () => {
     const requested: string[] = [];
     const server = Bun.serve({

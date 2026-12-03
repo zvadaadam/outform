@@ -30,7 +30,7 @@ const INSTRUCTIONS =
 
 /** An answer carries at most this many bytes of UTF-8 content. */
 const PAGE_BYTES = 24 * 1024;
-/** How long an extraction serves later pages of the same source and language, in any format. */
+/** How long a first page's extraction serves later pages of the same source and language, in any format. */
 const KEPT_MS = 5 * 60_000;
 
 const extractInput = z.strictObject({
@@ -64,7 +64,7 @@ const downloadInput = z.strictObject({
     .positive()
     .optional()
     .describe("Largest video to fetch, by its shorter side in pixels, such as 720 or 2160 (default 1080)"),
-  maxItems: z.number().int().positive().optional().describe("Refuse a post with more items than this"),
+  maxItems: z.number().int().positive().optional().describe("Refuse a post with more items to save than this"),
 });
 
 const feedbackInput = z.strictObject({
@@ -165,9 +165,9 @@ function downloadLogger(context: ServerContext): ExtractLogger {
 
 export function createOutformMcpServer(skills: SkillCatalog): McpServer {
   const server = new McpServer({ name: "outform", version: packageJson.version }, { instructions: INSTRUCTIONS });
-  // The last extraction, by source and language: later pages in any format are rendered from it rather than by
-  // extracting again, which for a video reruns yt-dlp and possibly Whisper. One entry; any other source or language
-  // replaces it.
+  // The last first page's extraction, by source and language: later pages in any format are rendered from it, never
+  // from a new extraction, so joined pages are one version of the source. One entry; a first page of any other
+  // source or language replaces it. A later page with no matching entry is refused.
   let kept: { key: string; at: number; result: ExtractResult } | undefined;
 
   server.registerTool(
@@ -175,7 +175,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
     {
       title: "Read a link or file",
       description:
-        "Read a web page, PDF, YouTube video (metadata, chapters and timed transcript), public social post, or a local PDF, HTML, Markdown or text file as Markdown, plain text or JSON. Answers one page of at most 24 KB; while next is not null, call again with offset set to next. A json page alone is not valid JSON: join the pages' content before parsing.",
+        "Read a web page, PDF, YouTube video (metadata, chapters and timed transcript), public social post, or a local PDF, HTML, Markdown or text file as Markdown, plain text or JSON. Answers one page of at most 24 KB; while next is not null, call again with offset set to next. If a call answers that the extraction is no longer kept, start again at offset 0. A json page alone is not valid JSON: join the pages' content before parsing.",
       inputSchema: listed(extractInput),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -187,8 +187,14 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
       const key = JSON.stringify([args.source, args.lang ?? "en"]);
       const offset = args.offset ?? 0;
       try {
-        // A first page always extracts again.
-        if (!(offset > 0 && kept?.key === key && Date.now() - kept.at < KEPT_MS)) {
+        // Only a first page extracts.
+        if (offset > 0 && !(kept?.key === key && Date.now() - kept.at < KEPT_MS))
+          return failure(
+            invalidOptionsIssue(
+              "That page's extraction is no longer kept: one extraction is kept at a time, for five minutes. Call again with offset 0 and read the pages in order.",
+            ),
+          );
+        if (offset === 0) {
           const result = await extract(args.source, {
             ...(args.lang ? { lang: args.lang } : {}),
             signal: context.mcpReq.signal,
@@ -197,7 +203,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
           });
           kept = { key, at: Date.now(), result };
         }
-        const { result } = kept;
+        const { result } = kept!;
         const { content, start, end, of } = page(render(result, args.format), offset);
         const next = end < of ? end : null;
         return answer({
@@ -241,6 +247,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
           format: args.audio ? "mp3" : "mp4",
           ...(args.resolution ? { resolution: args.resolution } : {}),
           ...(args.maxItems ? { maxItems: args.maxItems } : {}),
+          publicOnly: true,
           signal: context.mcpReq.signal,
           logger: downloadLogger(context),
         });

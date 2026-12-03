@@ -22,9 +22,9 @@ export function parseTikTokSlides(html: string): Info[] {
   });
 }
 
-export async function resolveTikTok(url: string, signal?: AbortSignal): Promise<ResolvedMedia> {
+export async function resolveTikTok(url: string, signal?: AbortSignal, publicOnly = false): Promise<ResolvedMedia> {
   const request = url.replace(/\/photo\/(\d+)/, "/video/$1");
-  const info = await loadYtDlpInfo(url, "tiktok", request, signal);
+  const info = await loadYtDlpInfo(url, "tiktok", request, signal, publicOnly);
   if (/\/photo\//.test(url) || records(info.formats).every((f) => f.vcodec === "none")) {
     const html = await fetchMediaPage(
       httpUrl(info.webpage_url) ?? request,

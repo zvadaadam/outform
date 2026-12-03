@@ -19,7 +19,12 @@ export function mediaDependencies(platform: MediaPlatform | null): string[] {
   return platform === "youtube" ? ["yt-dlp", "deno"] : ["yt-dlp"];
 }
 
-async function loadMedia(link: string, logger: ExtractLogger, signal?: AbortSignal): Promise<ResolvedMedia> {
+async function loadMedia(
+  link: string,
+  logger: ExtractLogger,
+  signal?: AbortSignal,
+  publicOnly = false,
+): Promise<ResolvedMedia> {
   signal?.throwIfAborted();
   let url = link;
   const shared = shareLinkPlatform(link);
@@ -57,13 +62,13 @@ async function loadMedia(link: string, logger: ExtractLogger, signal?: AbortSign
   logProgress(`Reading public ${platform} media...`, logger);
   switch (platform) {
     case "tiktok":
-      return resolveTikTok(url, signal);
+      return resolveTikTok(url, signal, publicOnly);
     case "pinterest":
-      return resolvePinterest(url, signal);
+      return resolvePinterest(url, signal, publicOnly);
     case "spotify":
       return resolveSpotify(url, signal);
     default:
-      return resolveYtDlpInfo(await loadYtDlpInfo(url, platform, url, signal), url, platform);
+      return resolveYtDlpInfo(await loadYtDlpInfo(url, platform, url, signal, publicOnly), url, platform);
   }
 }
 
@@ -71,8 +76,9 @@ export async function extractMedia(
   url: string,
   logger: ExtractLogger = silentLogger,
   signal?: AbortSignal,
+  publicOnly = false,
 ): Promise<MediaResult> {
-  return (await loadMedia(url, logger, signal)).result;
+  return (await loadMedia(url, logger, signal, publicOnly)).result;
 }
 
 function failureFor(error: unknown, source: string, signal?: AbortSignal): OutformError {
@@ -144,7 +150,7 @@ export async function downloadMedia(
   options: MediaSaveOptions = {},
 ): Promise<MediaResult> {
   return operation(url, options, async (controlled) =>
-    saveMedia(await loadMedia(url, logger, controlled.signal), directory, logger, controlled),
+    saveMedia(await loadMedia(url, logger, controlled.signal, options.publicOnly), directory, logger, controlled),
   );
 }
 

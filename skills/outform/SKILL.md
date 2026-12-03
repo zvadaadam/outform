@@ -140,7 +140,7 @@ Ctrl-C/SIGTERM stop native child processes and remove staging files, retaining c
 
 When outform is connected as an MCP server (`outform mcp`), use its tools rather than the shell:
 
-- `outform_extract` with `source` (a public link or an absolute path; links to local or private network addresses are refused), `format` (`md`, `txt` or `json`) and optional `lang`. While the answer's `next` is not null, call again with `offset` set to `next`; each page holds at most 24 KB. A `json` page alone is not valid JSON: join the pages' `content` before parsing. Each page reports `of`, the whole length in bytes; if `of` changes between pages, the source changed, so start again at offset 0.
+- `outform_extract` with `source` (a public link or an absolute path; links to local or private network addresses are refused), `format` (`md`, `txt` or `json`) and optional `lang`. While the answer's `next` is not null, call again with `offset` set to `next`; each page holds at most 24 KB. A `json` page alone is not valid JSON: join the pages' `content` before parsing. Later pages come from the same extraction, which is kept for five minutes, one source at a time; if a call answers that it is no longer kept, start again at offset 0.
 - `outform_download` with `url` and optional `directory` (absolute), `audio`, `resolution` and `maxItems`. It saves under `~/Downloads/Outform` by default and answers each saved file's absolute path in `media[].file`.
 - `outform_feedback` with `category`, `subject` and `message`, as described under Feedback below.
 

@@ -219,6 +219,7 @@ export async function loadYtDlpInfo(
   platform: MediaPlatform,
   request = url,
   signal?: AbortSignal,
+  publicOnly = false,
 ): Promise<Info> {
   if (platform === "vimeo" && new URL(url).hostname !== "player.vimeo.com") {
     const [, id, hash] = new URL(url).pathname.split("/");
@@ -236,6 +237,8 @@ export async function loadYtDlpInfo(
       "--playlist-end",
       "51",
       ...extras,
+      // A post can point yt-dlp at any other site; without its generic extractor it follows only to sites it knows.
+      ...(publicOnly ? ["--use-extractors", "default,-generic"] : []),
       "--",
       request,
     ],

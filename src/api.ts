@@ -46,11 +46,15 @@ export interface ExtractOptions {
   provider?: ExtractProvider;
   urlType?: UrlType;
   logger?: ExtractLogger;
-  /** Stops the extraction, including a long audio transcription; it then rejects with "Extraction cancelled." */
+  /**
+   * Stops the extraction's requests and tools, including a long audio transcription; it then rejects with "Extraction
+   * cancelled." The readiness check before them and chapter generation are not interrupted.
+   */
   signal?: AbortSignal;
   /**
-   * Refuse links that lead to a private or local network address. For a caller that passes on links it did not
-   * choose, such as an agent.
+   * Refuse links that lead to a private or local network address, and keep yt-dlp to the sites it has an extractor
+   * for. For a caller that passes on links it did not choose, such as an agent. yt-dlp's own requests to a supported
+   * platform are not address-checked.
    */
   publicOnly?: boolean;
 }
@@ -60,8 +64,8 @@ export interface InspectOptions {
   provider?: ExtractProvider;
   urlType?: UrlType;
   /**
-   * Refuse links that lead to a private or local network address. For a caller that passes on links it did not
-   * choose, such as an agent.
+   * Keeps the content-type probe off private and local network addresses. `inspect` does not refuse such a link
+   * itself; `extract` does.
    */
   publicOnly?: boolean;
 }
@@ -387,7 +391,7 @@ export async function extract(url: string, options: ExtractOptions = {}): Promis
     signal?.throwIfAborted();
     switch (urlType) {
       case "media":
-        return mediaExtractResult(url, await extractMedia(url, logger, signal));
+        return mediaExtractResult(url, await extractMedia(url, logger, signal, options.publicOnly));
       case "web": {
         const result = await extractWeb(url, logger, signal, options.publicOnly);
         const json = buildWebJson(result);
@@ -500,7 +504,7 @@ export async function download(url: string, options: DownloadOptions = {}): Prom
   }
 }
 
-export type AudioOptions = Omit<DownloadOptions, "format" | "maxItems" | "resolution">;
+export type AudioOptions = Omit<DownloadOptions, "format" | "maxItems" | "resolution" | "publicOnly">;
 
 /** Convert an existing local audio/video file to a verified MP3 without fetching its source. */
 export async function convertAudio(path: string, options: AudioOptions = {}): Promise<MediaExtractResult> {

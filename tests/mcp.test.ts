@@ -96,8 +96,10 @@ function value(result: CallToolResult) {
 }
 
 // A yt-dlp stand-in: post details without --load-info-json; otherwise progress lines and an MP4. The item with id
-// "stall" waits instead, with a background child that writes after 2 s unless its process group is stopped.
+// "stall" waits instead, with a background child that writes after 2 s unless its process group is stopped. Each
+// call's arguments are added to the file named by OUTFORM_TEST_CALLS.
 const downloader = `#!/bin/sh
+printf '%s\\n' "$*" >> "$OUTFORM_TEST_CALLS"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) shift; output="$1" ;;
@@ -162,10 +164,11 @@ async function postWithVideos(ids: string[], commands = ["yt-dlp", "ffmpeg", "ff
     ...tools.env,
     OUTFORM_TEST_METADATA: metadata,
     OUTFORM_TEST_CLIP: clip,
+    OUTFORM_TEST_CALLS: join(root, "calls"),
     OUTFORM_TEST_READY: join(root, "ready"),
     OUTFORM_TEST_ORPHAN: join(root, "orphan"),
   });
-  return { root, clip, ready: join(root, "ready"), orphan: join(root, "orphan") };
+  return { root, clip, calls: join(root, "calls"), ready: join(root, "ready"), orphan: join(root, "orphan") };
 }
 
 describe("outform mcp", () => {
@@ -366,7 +369,7 @@ describe("outform mcp", () => {
     });
   });
 
-  test.each(eras)("later pages (%s) come from the last extraction for five minutes", async (era) => {
+  test.each(eras)("later pages (%s) come only from the first page's extraction, for five minutes", async (era) => {
     const root = await folder("kept");
     const [notes, other] = [join(root, "notes.md"), join(root, "other.md")];
     // Each version's lines name it, so an answer shows which extraction it was read from.
@@ -374,8 +377,22 @@ describe("outform mcp", () => {
       writeFile(notes, `# Notes\n\n${Array.from({ length: 3000 }, (_, line) => `${word} ${line}`).join("\n\n")}\n`);
     await writeFile(other, "# Other\n\nShort.\n");
     await withClient(era, async (client) => {
-      const read = async (args: Record<string, unknown>) =>
-        value((await client.callTool({ name: "outform_extract", arguments: args })) as CallToolResult);
+      const call = async (args: Record<string, unknown>) =>
+        (await client.callTool({ name: "outform_extract", arguments: args })) as CallToolResult;
+      const read = async (args: Record<string, unknown>) => value(await call(args));
+      // A later page with no kept extraction to come from is refused, without extracting.
+      const refused = async (args: Record<string, unknown>) => {
+        const result = await call(args);
+        expect(result.isError).toBe(true);
+        expect(value(result)).toEqual({
+          ok: false,
+          error: {
+            code: "INVALID_OPTIONS",
+            message:
+              "That page's extraction is no longer kept: one extraction is kept at a time, for five minutes. Call again with offset 0 and read the pages in order.",
+          },
+        });
+      };
       await version("first");
       expect((await read({ source: notes })).content).toContain("first ");
       await version("second");
@@ -394,19 +411,21 @@ describe("outform mcp", () => {
       expect((await read({ source: notes })).content).toContain("second ");
       await version("third");
       expect((await read({ source: notes, offset: 30_000 })).content).toContain("second ");
-      // Another language extracts again, and is then kept for any format.
-      expect((await read({ source: notes, offset: 30_000, lang: "es" })).content).toContain("third ");
-      await version("fourth");
-      expect((await read({ source: notes, offset: 30_000, lang: "es", format: "txt" })).content).toContain("third ");
-      // Another source replaces the kept extraction.
+      // A later page in another language is refused, and the kept extraction is untouched.
+      await refused({ source: notes, offset: 30_000, lang: "es" });
+      expect((await read({ source: notes, offset: 30_000 })).content).toContain("second ");
+      // Another source's first page replaces the kept extraction, so a later page of this one is refused.
       await read({ source: other });
-      expect((await read({ source: notes, offset: 30_000, lang: "es" })).content).toContain("fourth ");
-      await version("fifth");
-      // After five minutes it extracts again.
+      await refused({ source: notes, offset: 30_000 });
+      // The next first page reads the newest file.
+      expect((await read({ source: notes })).content).toContain("third ");
+      await version("fourth");
+      // After five minutes a later page is refused too, and the next first page reads the newest file.
       const later = Date.now() + 5 * 60_000 + 1000;
       const clock = spyOn(Date, "now").mockReturnValue(later);
       try {
-        expect((await read({ source: notes, offset: 30_000, lang: "es" })).content).toContain("fifth ");
+        await refused({ source: notes, offset: 30_000 });
+        expect((await read({ source: notes })).content).toContain("fourth ");
       } finally {
         clock.mockRestore();
       }
@@ -469,7 +488,7 @@ printf ready > "$OUTFORM_TEST_READY"
   }, 20_000);
 
   test.each(eras)("download (%s) saves each item and answers its absolute path", async (era) => {
-    const { clip } = await postWithVideos(["one", "two"]);
+    const { clip, calls } = await postWithVideos(["one", "two"]);
     const directory = await folder("saved");
     const answer = await withClient(era, async (client) =>
       value(
@@ -505,6 +524,9 @@ printf ready > "$OUTFORM_TEST_READY"
       },
     ]);
     for (const item of answer.media) expect(await readFile(item.file)).toEqual(await readFile(clip));
+    // The post's details are read with yt-dlp kept to the sites it has an extractor for.
+    const lines = (await readFile(calls, "utf8")).trim().split("\n");
+    expect(lines.find((line) => !line.includes("--load-info-json"))).toContain("--use-extractors default,-generic");
   });
 
   test.each(eras)("download (%s) reports progress out of 100 that only increases", async (era) => {
