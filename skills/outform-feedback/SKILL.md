@@ -1,6 +1,8 @@
 ---
 name: outform-feedback
 description: Submit feedback about Outform (tools, docs, CLI, MCP, API). Use when something in Outform was broken, confusing, missing, outdated, or notably good, when you failed a task with Outform after real effort (structured eval report), or when a submission response asks you a question.
+metadata:
+  summary: Tell the Outform team what went wrong or worked well.
 ---
 
 # Outform Feedback

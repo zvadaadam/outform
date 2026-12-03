@@ -1,6 +1,8 @@
 ---
 name: outform
 description: Turn any URL or local file into AI-ready Markdown, plain text, or structured JSON with the outform CLI. Use when a task involves reading, extracting, chaptering, or converting content from a web page, article, PDF, YouTube video, public social post, or a local PDF/HTML/Markdown/text file — instead of fetching and parsing pages manually.
+metadata:
+  summary: Read links and files, and save videos, photos and sound.
 ---
 
 # outform — curl for AI-ready content

@@ -208,6 +208,11 @@ describe("outform mcp", () => {
       expect(listing.invalid).toEqual([]);
       const uris = ["skill://outform-feedback/SKILL.md", "skill://outform/SKILL.md"];
       expect(listing.skills.map((skill) => skill.uri)).toEqual(uris);
+      // A plain line for people, which a host can show beside the skill; the description says when to load it.
+      expect(listing.skills.map((skill) => skill.frontmatter.metadata)).toEqual([
+        { summary: "Tell the Outform team what went wrong or worked well." },
+        { summary: "Read links and files, and save videos, photos and sound." },
+      ]);
       for (const skill of listing.skills) {
         const bytes = await readFile(resolve("skills", skill.frontmatter.name, "SKILL.md"));
         const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
