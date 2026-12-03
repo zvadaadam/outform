@@ -1,10 +1,15 @@
 /**
  * `outform mcp`: outform's tools and skills for an agent host, over stdio. One server serves both protocol eras: hosts
- * that open with `initialize` (Claude Code and Codex today) and the 2026-07-28 revision's `server/discover`.
+ * that open with `initialize`, and the 2026-07-28 revision's `server/discover`.
  */
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
+import {
+  McpServer,
+  type CallToolResult,
+  type ServerContext,
+  type StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server";
 import { SkillCatalog, memorySkillFiles } from "@modelcontextprotocol/server/ext/skills";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
@@ -13,7 +18,7 @@ import feedbackSkill from "../skills/outform-feedback/SKILL.md";
 import { download, extract, render, type ExtractResult } from "./api";
 import { OutformError, invalidOptionsIssue, type OutformIssue } from "./errors";
 import { submitFeedback } from "./feedback";
-import { createStderrLogger, type ExtractLogger } from "./utils/log";
+import { createStderrLogger, log, type ExtractLogger } from "./utils/log";
 import { providedFfmpeg } from "./utils/process";
 import { webUrl } from "./utils/url";
 import packageJson from "../package.json" with { type: "json" };
@@ -91,11 +96,11 @@ function failure(issue: Pick<OutformIssue, "code" | "message" | "setupCommand">)
 }
 
 /**
- * The input a tool lists, which the SDK lets through unchecked: it would answer invalid arguments with its own text,
- * and every failure here has one shape. Each handler parses its input with `parse`.
+ * The schema a tool lists: a Standard Schema whose own check lets everything through, because each handler checks its
+ * input with `parse`, so that a refusal has the one failure shape.
  */
-function listed<T extends z.ZodObject>(schema: T): T {
-  return { "~standard": { ...schema["~standard"], validate: (value: unknown) => ({ value }) } } as unknown as T;
+function listed(schema: z.ZodObject): StandardSchemaWithJSON<unknown, unknown> {
+  return { "~standard": { ...schema["~standard"], validate: (value: unknown) => ({ value }) } };
 }
 
 /** A tool's arguments, or the failure that names what is wrong with them, unknown options by name. */
@@ -116,7 +121,7 @@ const isFailure = (value: object): value is CallToolResult => "isError" in value
 
 function caught(error: unknown, code: OutformIssue["code"]): CallToolResult {
   if (error instanceof OutformError) return failure(error.issue);
-  process.stderr.write(`outform mcp: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
+  log(`outform mcp: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   return failure({ code, message: error instanceof Error ? error.message : String(error) });
 }
 
@@ -318,14 +323,14 @@ export function loadSkills(): Promise<SkillCatalog> {
 
 /** Serves until the host closes stdin. A problem is one stderr line: the server always starts. */
 export async function serveMcp(args: string[] = []): Promise<void> {
-  if (args.length) process.stderr.write(`outform mcp: ignoring ${args.join(" ")}; outform mcp takes no options.\n`);
+  if (args.length) log(`outform mcp: ignoring ${args.join(" ")}; outform mcp takes no options.`);
   try {
     providedFfmpeg();
   } catch (error) {
-    process.stderr.write(`outform mcp: ${error instanceof Error ? error.message : String(error)}\n`);
+    log(`outform mcp: ${error instanceof Error ? error.message : String(error)}`);
   }
   const skills = await loadSkills();
   serveStdio(() => createOutformMcpServer(skills), {
-    onerror: (error) => process.stderr.write(`outform mcp: ${error.message}\n`),
+    onerror: (error) => log(`outform mcp: ${error.message}`),
   });
 }
