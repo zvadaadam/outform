@@ -106,6 +106,15 @@ Spotify episode/track URLs return available metadata and cover art. `download` s
 
 Use `outform install youtube ffmpeg` for other social downloads without installing Whisper. YouTube URLs also work with `download`; ordinary YouTube extraction retains transcript behavior. JS API: `download(url, { directory: "./media" })` returns the shared result with `json.media` and `issues`. `inspect()` checks local tools, not remote accessibility.
 
+## Content and responsibility
+
+Facts to pass on when a person asks, or when you save media for them:
+
+- Outform fetches only what a site gives a visitor who is not signed in. It sends no account, password or browser cookies, so anything that needs a login or a purchase, such as a private post or members-only media, is out of reach. It has no way to decrypt copy-protected (DRM) streams, and it does not download Spotify music.
+- What is read or saved still belongs to whoever made it or holds its rights; having a copy does not change that.
+- The person running outform is responsible for what they download and for how they use and share it. That outform can save something does not mean a particular use is allowed.
+- Downloads are saved on the person's own computer and nowhere else.
+
 ## Export formats and verified files
 
 ```bash

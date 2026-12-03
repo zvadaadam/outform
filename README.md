@@ -119,6 +119,14 @@ Spotify metadata and `--format original` downloads need no installed media tools
 
 For other social downloads, `outform install youtube ffmpeg` prepares the shared downloader and media tools without the Whisper model. The `youtube` target also installs Deno for YouTube. YouTube URLs work with `download` too; ordinary YouTube extraction continues to return transcripts.
 
+## Content and responsibility
+
+Outform fetches only what a site gives a visitor who is not signed in. It sends no account, password or cookies from your browser, so anything that needs a login or a purchase, such as a private post or members-only media, is out of reach. It has no way to decrypt copy-protected (DRM) streams, and it does not download Spotify music.
+
+What you read or save still belongs to whoever made it or holds its rights; having a copy does not change that. You are responsible for what you download and for how you use and share it. That Outform can save something does not mean a particular use is allowed.
+
+Downloads are saved on your own computer and nowhere else.
+
 ## Export formats
 
 | Choice              | Saved files                            |
