@@ -316,7 +316,7 @@ chmod +x /usr/local/bin/outform
 
 Swap the asset name for your platform: `outform-darwin-arm64`, `outform-darwin-x64`, `outform-linux-x64`, `outform-linux-arm64`, `outform-linux-x64-musl`, or `outform-windows-x64.exe`.
 
-Each program is also published gzipped under the same name with `.gz` added (`outform-darwin-arm64.gz` and so on), about a third of the size, and `SHA256SUMS.txt` lists both.
+Each program is also published gzipped under the same name with `.gz` added (`outform-darwin-arm64.gz` and so on), about half the size, and `SHA256SUMS.txt` lists both.
 
 ## Coding agents
 
