@@ -20,7 +20,7 @@ try {
     ]),
     [
       ["outform_extract", ["source", "format", "lang", "offset"], false],
-      ["outform_download", ["url", "directory", "audio", "resolution", "maxItems"], false],
+      ["outform_download", ["url", "directory", "audio", "preview", "resolution", "maxItems"], false],
       ["outform_feedback", ["category", "subject", "message"], false],
     ],
   );

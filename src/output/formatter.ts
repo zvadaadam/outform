@@ -57,7 +57,7 @@ export function formatMediaMarkdown(result: MediaResult): string {
   for (const asset of result.media) {
     const target = asset.file ?? asset.url;
     lines.push(
-      `${asset.index}. **${asset.kind}**${asset.width && asset.height ? ` (${asset.width}×${asset.height})` : ""}${asset.duration !== null ? ` — ${formatTimestamp(asset.duration)}` : ""}`,
+      `${asset.index}. **${asset.kind}${asset.preview ? " preview" : ""}**${asset.width && asset.height ? ` (${asset.width}×${asset.height})` : ""}${asset.duration !== null ? ` — ${formatTimestamp(asset.duration)}` : ""}`,
     );
     if (target) lines.push(`   ${target}`);
     else lines.push("   Use `outform download` to save this media.");
@@ -77,7 +77,7 @@ export function formatMediaText(result: MediaResult): string {
   for (const asset of result.media)
     lines.push(
       "",
-      `${asset.index}. ${asset.kind}: ${asset.file ?? asset.url ?? "Use outform download to save this media."}`,
+      `${asset.index}. ${asset.kind}${asset.preview ? " preview" : ""}: ${asset.file ?? asset.url ?? "Use outform download to save this media."}`,
     );
   if (result.directory) lines.push("", `Saved to: ${result.directory}`);
   for (const issue of result.issues) lines.push(`Note: ${issue.message}`);

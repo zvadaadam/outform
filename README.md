@@ -12,7 +12,7 @@ Give it a URL or local file path and it returns clean Markdown, text, or JSON fo
 npm install -g outform && outform install
 ```
 
-Setup prepares video extraction and downloads an English speech model (148 MB). Web pages, PDFs, local text files, Spotify metadata, and Spotify downloads with `--format original` need no setup.
+Setup prepares video extraction and downloads an English speech model (148 MB). Web pages, PDFs, local text files, Spotify metadata, track previews, and Spotify downloads with `--format original` need no setup.
 
 Requires Node 20 (20.16+) or Node 22.3+. macOS video setup also needs [Homebrew](https://brew.sh). Linux setup may ask you to install system runtimes. See [platform requirements](#advanced-setup) or use a [standalone binary](#standalone-binary) without Node.
 
@@ -47,6 +47,7 @@ YouTube videos include title, description, channel, thumbnail URL, upload date, 
 
 ```text
 --audio                  Save audio only as MP3 (download command)
+--preview                Save a Spotify track's public audio preview (download command)
 --json                   Output structured JSON
 --text                   Output plain text
 --chapters               Generate missing YouTube chapters with short descriptions
@@ -109,19 +110,22 @@ Social output contains publisher text and media metadata, without OCR, speech tr
 
 Failure messages distinguish explicit private/age/location restrictions (`MEDIA_RESTRICTED`), missing or removed media (`MEDIA_NOT_FOUND`), login requirements (`LOGIN_REQUIRED`), rate limits (`RATE_LIMITED`), and protected streams (`MEDIA_PROTECTED`). A generic access denial does not prove a post is private. Unknown failures say that the cause is unknown and suggest retrying or reporting the URL. A rate limit stops further downloads. Partial downloads print the saved-file count and folder on stderr; the manifest keeps each available file and its issues.
 
-Spotify episode and track URLs return available title, description, publisher/artist, date, and cover image. Public podcast episodes can also download their original audio when Spotify exposes a public publisher URL:
+Spotify episode and track URLs return the available title, description, publisher or artist, date, and cover image. For a song, use `--preview` to save the clip Spotify publishes. For a podcast, use `--format original` to save the episode from its public publisher URL.
 
 ```bash
+outform download 'https://open.spotify.com/track/3U5JVgI2x4rDyHGObzJfNf' --preview
 outform download 'https://open.spotify.com/episode/45m6z2GQIIvert8LxSXcjt' --format original --output ./podcasts
 ```
 
-Spotify metadata and `--format original` downloads need no installed media tools or account. The default MP3 export requires `outform install ffmpeg`. Episodes without a public original retain their metadata with an actionable issue; downloads fail without creating an empty folder. Music downloads, protected streams, previews, shows, and playlists are not supported as downloads. Preview audio is never substituted for a full episode. Podcast audio streams to disk without a duration or file-size cutoff; the complete operation times out after 15 minutes by default. Spotify output does not include transcripts or generated chapters.
+Track previews keep their source format by default and need no setup or account. Each clip has `-preview` in its filename and `preview: true` on its media item in JSON. Its duration is measured when FFprobe is available. Full songs are available through Spotify playback. A regular track download explains whether a preview is available and how to request it. In the JS API, use `download(trackUrl, { preview: true })`.
+
+Episodes require a public original. If the track has no preview or the episode has no public original, extraction still returns metadata and a download fails before creating a folder. Podcast audio streams to disk with a 15-minute timeout and no default size or duration limit. Spotify metadata and original-format downloads need no setup. MP3 export requires `outform install ffmpeg`. Spotify support covers individual items and excludes transcripts and generated chapters.
 
 For other social downloads, `outform install youtube ffmpeg` prepares the shared downloader and media tools without the Whisper model. The `youtube` target also installs Deno for YouTube. YouTube URLs work with `download` too; ordinary YouTube extraction continues to return transcripts.
 
 ## Content and responsibility
 
-Outform fetches only what a site gives a visitor who is not signed in. It sends no account, password or cookies from your browser, so anything that needs a login or a purchase, such as a private post or members-only media, is out of reach. It has no way to decrypt copy-protected (DRM) streams, and it does not download Spotify music.
+Outform fetches only what a site gives a visitor who is not signed in. It sends no account, password or cookies from your browser, so anything that needs a login or a purchase, such as a private post or members-only media, is out of reach. Spotify music downloads are limited to public previews. Copy-protected (DRM) streams require playback in the provider's player.
 
 What you read or save still belongs to whoever made it or holds its rights; having a copy does not change that. You are responsible for what you download and for how you use and share it. That Outform can save something does not mean a particular use is allowed.
 
@@ -157,7 +161,7 @@ Both audio paths produce MP3, fully decode it, and compute its SHA-256 before ex
 
 Photo items are excluded in audio mode; photo-only posts fail clearly. Silent or corrupt videos report an issue, while successful items remain available. Original item indexes are preserved. MP3 exports have `kind: "audio"`. Repackaged or converted items have `url: null`; `sourceMedia` retains the original item's media metadata. Saved video dimensions and duration describe the exported file. `artifact.inputSha256` identifies the actual acquired input used for conversion. Conversion results use `platform: "local"` for an existing file.
 
-Saved items include `artifact` with `bytes`, `sha256`, `contentType`, `width`, `height`, `duration`, `hasAudio`, and `verification`. The verification value states what was checked: `decode` for converted MP3s, `probe` for MP4 exports and other audio/video when managed FFprobe is installed, `signature` for recognized image headers, or `transport` for tool-free original podcast downloads. Unknown properties remain null (unknown MIME is `application/octet-stream`). A checksum or probe alone does not establish that the entire file decodes. Images receive header checks, not full decoding.
+Saved items include `artifact` with `bytes`, `sha256`, `contentType`, `width`, `height`, `duration`, `hasAudio`, and `verification`. The verification value states what was checked: `decode` for converted MP3s, `probe` for MP4 exports and other audio/video when managed FFprobe is installed, `signature` for recognized image headers, or `transport` for tool-free transfers of Spotify previews and original podcast audio. Unknown properties remain null (unknown MIME is `application/octet-stream`). A checksum or probe alone does not establish that the entire file decodes. Images receive header checks, not full decoding.
 
 Ctrl-C cancels download/conversion, stops native child processes and removes staging files. Completed files and their manifest remain; the CLI exits 130 (143 for SIGTERM). The JS API accepts `signal`, `timeoutMs` (default 15 minutes for the complete operation), `resolution` (download only; same as `--resolution`), `maxBytes` (per acquired input/output), `maxDuration` (seconds per item), `maxItems`, and `verification: "decode"` for full audio/video decoding. Encoder padding may add up to 0.25 seconds to a converted file's duration bound. There is no default duration or byte cap for audio/video; existing image/item limits still apply. Limits stop remaining work with `LIMIT_EXCEEDED`; cancellation and timeouts use `DOWNLOAD_CANCELLED` and `DOWNLOAD_TIMEOUT`. Verification failures use `VERIFICATION_FAILED`. Before an output folder exists, failures throw `OutformError`; afterward they appear in `issues` with any completed files.
 
@@ -339,7 +343,7 @@ cp -r node_modules/outform/skills/outform .claude/skills/outform
 `outform mcp` serves outform to an agent host over MCP on stdio, with three tools:
 
 - `outform_extract` reads a public link or a local file, given by absolute path, as Markdown, text or JSON; links to local or private network addresses are refused. A long result comes in pages of at most 24 KB: call again with `offset` set to the answer's `next` until `next` is null. Later pages come from the first page's extraction, kept for five minutes, one source at a time; if a call answers that it is no longer kept, start again at offset 0. A `json` page alone is not valid JSON; join the pages before parsing.
-- `outform_download` saves a public post's videos, audio or images in a new folder under `~/Downloads/Outform`, or under an absolute `directory`, and answers each file's absolute path. `audio` and `resolution` work as `--audio` and `--resolution` do for `outform download`; `maxItems` refuses a post with more items to save than that.
+- `outform_download` saves a public post's videos, audio or images in a new folder under `~/Downloads/Outform`, or under an absolute `directory`, and answers each file's absolute path. `audio`, `preview`, and `resolution` work as their corresponding CLI flags do for `outform download`; `maxItems` refuses a post with more items to save than that.
 - `outform_feedback` sends feedback to the Outform team, as `outform feedback` does.
 
 Video and social links are read from their platform by yt-dlp, kept to the sites it has an extractor for; yt-dlp's own requests to those sites are not address-checked.

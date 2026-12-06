@@ -12,14 +12,14 @@ import {
   type MediaTransfer,
 } from "./metadata";
 
-function spotifyPost(url: string): { kind: "episode" | "track"; id: string; canonical: string } {
+export function spotifyPost(url: string): { kind: "episode" | "track"; id: string; canonical: string } {
   const match = new URL(url).pathname.match(/\/(episode|track)\/([A-Za-z0-9]{22})\/?$/);
   if (!match) throw mediaError("Use an individual Spotify episode or track URL.", url);
   const kind = match[1] as "episode" | "track";
   return { kind, id: match[2]!, canonical: `https://open.spotify.com/${kind}/${match[2]}` };
 }
 
-export function parseSpotifyPage(html: string, source: string): ResolvedMedia {
+export function parseSpotifyPage(html: string, source: string, previewOnly = false): ResolvedMedia {
   const post = spotifyPost(source);
   let data: unknown;
   try {
@@ -67,24 +67,49 @@ export function parseSpotifyPage(html: string, source: string): ResolvedMedia {
     issues: [],
   };
   const transfers = new Map<number, MediaTransfer>();
+  function addAudio(url: string, duration: number | null, preview = false) {
+    result.media.push({
+      id: preview ? `${post.id}-preview` : post.id,
+      index: 1,
+      kind: "audio",
+      ...(preview ? { preview: true as const } : {}),
+      url,
+      thumbnail,
+      width: null,
+      height: null,
+      duration,
+      file: null,
+    });
+    transfers.set(1, { type: "http", candidates: [{ url }] });
+  }
+
   const audio = record(payload.defaultAudioFileObject) ? payload.defaultAudioFileObject : {};
   const preview = record(entity.audioPreview) ? httpUrl(entity.audioPreview.url) : null;
   const direct = httpUrl(audio.passthroughUrl);
   if (entity.isPlayable === false) {
     result.issues.push(
       mediaError(
-        "Spotify reports that this item is unavailable from this connection. Try another public episode or the publisher's public RSS feed.",
+        post.kind === "track"
+          ? "Spotify reports that this track is unavailable from this connection."
+          : "Spotify reports that this episode is unavailable from this connection. Try the publisher's public RSS feed.",
         source,
         "MEDIA_RESTRICTED",
       ).issue,
     );
   } else if (post.kind === "track") {
-    result.issues.push(
-      mediaError(
-        "Spotify music downloads are not supported. Available metadata is included; a preview is not a full track.",
-        source,
-      ).issue,
-    );
+    if (previewOnly && preview) {
+      // entity.duration belongs to the full song. The downloaded clip can be measured by FFprobe.
+      addAudio(preview, null, true);
+    } else {
+      result.issues.push(
+        mediaError(
+          preview
+            ? `Spotify offers only a preview for this track. To save the clip, run \`outform download ${post.canonical} --preview\`.`
+            : "This track has no public audio preview. Open it in Spotify to listen.",
+          source,
+        ).issue,
+      );
+    }
   } else if (
     audio.passthrough === "ALLOWED" &&
     direct &&
@@ -92,18 +117,7 @@ export function parseSpotifyPage(html: string, source: string): ResolvedMedia {
     !new URL(direct).pathname.includes("/mp3-preview/")
   ) {
     const milliseconds = number(entity.duration);
-    result.media.push({
-      id: post.id,
-      index: 1,
-      kind: "audio",
-      url: direct,
-      thumbnail,
-      width: null,
-      height: null,
-      duration: milliseconds === null ? null : milliseconds / 1000,
-      file: null,
-    });
-    transfers.set(1, { type: "http", candidates: [{ url: direct }] });
+    addAudio(direct, milliseconds === null ? null : milliseconds / 1000);
   } else {
     result.issues.push(
       mediaError(
@@ -115,11 +129,11 @@ export function parseSpotifyPage(html: string, source: string): ResolvedMedia {
   return { result, transfers };
 }
 
-export async function resolveSpotify(url: string, signal?: AbortSignal): Promise<ResolvedMedia> {
+export async function resolveSpotify(url: string, signal?: AbortSignal, previewOnly = false): Promise<ResolvedMedia> {
   const post = spotifyPost(url);
   const headers = { "User-Agent": "Mozilla/5.0" };
   const html = await fetchMediaPage(`https://open.spotify.com/embed/${post.kind}/${post.id}`, headers, url, signal);
-  const resolved = parseSpotifyPage(html, url);
+  const resolved = parseSpotifyPage(html, url, previewOnly);
   if (!resolved.result.description) {
     try {
       const page = await fetchMediaPage(post.canonical, headers, url, signal);

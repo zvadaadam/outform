@@ -6,6 +6,8 @@ export interface MediaAsset {
   id: string;
   index: number;
   kind: "video" | "image" | "audio";
+  /** This file contains only the publicly offered preview of the track. */
+  preview?: true;
   url: string | null;
   thumbnail: string | null;
   width: number | null;
@@ -34,6 +36,8 @@ export interface MediaFileInfo {
 }
 export interface MediaSaveOptions {
   format?: "mp4" | "mp3" | "original";
+  /** Save a Spotify track's public preview. Defaults to its original format. */
+  preview?: boolean;
   /** Largest video to fetch, by its shorter side in pixels. MP4 defaults to 1080; original takes the best unless set. */
   resolution?: number;
   signal?: AbortSignal;
