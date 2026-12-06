@@ -9,7 +9,7 @@ import type { MediaResult, ResolvedMedia, MediaSaveOptions } from "./media/metad
 import { loadYtDlpInfo, resolveYtDlpInfo, downloadYtDlpMedia } from "./media/yt-dlp";
 import { resolveTikTok } from "./media/tiktok";
 import { resolvePinterest } from "./media/pinterest";
-import { resolveSpotify } from "./media/spotify";
+import { resolveSpotify, spotifyPost } from "./media/spotify";
 import { downloadHttpMedia, resolveShareLink } from "./media/http";
 import { checkDuration, convertMediaAudio, convertMediaVideo, hashMediaFile, verifyMediaFile } from "./media/files";
 export type { MediaAsset, MediaResult } from "./media/metadata";
@@ -22,10 +22,11 @@ export function mediaDependencies(platform: MediaPlatform | null): string[] {
 async function loadMedia(
   link: string,
   logger: ExtractLogger,
-  signal?: AbortSignal,
-  publicOnly = false,
+  { signal, publicOnly = false, preview = false }: Pick<MediaSaveOptions, "signal" | "publicOnly" | "preview">,
 ): Promise<ResolvedMedia> {
   signal?.throwIfAborted();
+  if (preview && (mediaPlatform(link) !== "spotify" || spotifyPost(link).kind !== "track"))
+    throw new OutformError(invalidOptionsIssue("Preview downloads require an individual Spotify track URL."));
   let url = link;
   const shared = shareLinkPlatform(link);
   if (shared) {
@@ -66,7 +67,7 @@ async function loadMedia(
     case "pinterest":
       return resolvePinterest(url, signal, publicOnly);
     case "spotify":
-      return resolveSpotify(url, signal);
+      return resolveSpotify(url, signal, preview);
     default:
       return resolveYtDlpInfo(await loadYtDlpInfo(url, platform, url, signal, publicOnly), url, platform);
   }
@@ -78,7 +79,7 @@ export async function extractMedia(
   signal?: AbortSignal,
   publicOnly = false,
 ): Promise<MediaResult> {
-  return (await loadMedia(url, logger, signal, publicOnly)).result;
+  return (await loadMedia(url, logger, { signal, publicOnly })).result;
 }
 
 function failureFor(error: unknown, source: string, signal?: AbortSignal): OutformError {
@@ -119,6 +120,8 @@ async function operation(
   }
   if (options.format !== undefined && !["mp4", "mp3", "original"].includes(options.format))
     throw new OutformError(invalidOptionsIssue("format must be mp4, mp3, or original."));
+  if (options.preview !== undefined && typeof options.preview !== "boolean")
+    throw new OutformError(invalidOptionsIssue("preview must be a boolean."));
   if (options.verification !== undefined && !["probe", "decode"].includes(options.verification))
     throw new OutformError(invalidOptionsIssue("verification must be probe or decode."));
   if (options.timeoutMs !== undefined && options.timeoutMs > 2_147_483_647)
@@ -135,7 +138,7 @@ async function operation(
   const signal = AbortSignal.any([controller.signal, ...(options.signal ? [options.signal] : [])]);
   try {
     signal.throwIfAborted();
-    return await run({ ...options, format: options.format ?? "mp4", signal });
+    return await run({ ...options, format: options.format ?? (options.preview ? "original" : "mp4"), signal });
   } catch (error) {
     throw failureFor(error, source, signal);
   } finally {
@@ -150,7 +153,7 @@ export async function downloadMedia(
   options: MediaSaveOptions = {},
 ): Promise<MediaResult> {
   return operation(url, options, async (controlled) =>
-    saveMedia(await loadMedia(url, logger, controlled.signal, options.publicOnly), directory, logger, controlled),
+    saveMedia(await loadMedia(url, logger, controlled), directory, logger, controlled),
   );
 }
 
@@ -319,6 +322,7 @@ async function saveMedia(
         file = converted.file;
       } else {
         asset.artifact = await verifyMediaFile(file, asset.kind, url, options, options.signal, canProbe);
+        asset.duration ??= asset.artifact.duration;
         // The details describe the best rendition; a resolution limit can save a smaller one.
         if (asset.kind === "video" && asset.artifact.width && asset.artifact.height) {
           asset.width = asset.artifact.width;

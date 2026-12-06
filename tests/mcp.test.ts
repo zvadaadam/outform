@@ -10,6 +10,7 @@ import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createOutformMcpServer, loadSkills } from "../src/mcp";
+import packageJson from "../package.json" with { type: "json" };
 import { createManagedTools } from "./fixtures/tools";
 
 type Era = "legacy" | "2026-07-28";
@@ -175,7 +176,7 @@ describe("outform mcp", () => {
   test.each(eras)("answers the %s handshake with three tools, in order", async (era) => {
     await withClient(era, async (client) => {
       expect(client.getNegotiatedProtocolVersion()).toBe(era === "legacy" ? "2025-11-25" : era);
-      expect(client.getServerVersion()).toMatchObject({ name: "outform", version: "0.4.1" });
+      expect(client.getServerVersion()).toMatchObject({ name: "outform", version: packageJson.version });
       expect(client.getInstructions()).toContain("The outform skill (skill://outform/SKILL.md)");
       const { tools } = await client.listTools();
       expect(tools[0]!.description).toContain(
@@ -193,7 +194,7 @@ describe("outform mcp", () => {
       ]);
       expect(tools.map((tool) => [Object.keys(tool.inputSchema.properties ?? {}), tool.inputSchema.required])).toEqual([
         [["source", "format", "lang", "offset"], ["source"]],
-        [["url", "directory", "audio", "resolution", "maxItems"], ["url"]],
+        [["url", "directory", "audio", "preview", "resolution", "maxItems"], ["url"]],
         [
           ["category", "subject", "message"],
           ["category", "subject", "message"],
@@ -235,7 +236,7 @@ describe("outform mcp", () => {
 
   test.each([
     ["outform_extract", { source: "https://outform.invalid/page", formt: "md" }, "source, format, lang, offset"],
-    ["outform_download", { url: post, output: "/tmp" }, "url, directory, audio, resolution, maxItems"],
+    ["outform_download", { url: post, output: "/tmp" }, "url, directory, audio, preview, resolution, maxItems"],
     [
       "outform_feedback",
       { category: "mcp", subject: "x", message: "m".repeat(40), thread: "t" },
@@ -275,6 +276,10 @@ describe("outform mcp", () => {
         [
           { name: "outform_download", arguments: { url: post, resolution: 0 } },
           "resolution: Too small: expected number to be >0.",
+        ],
+        [
+          { name: "outform_download", arguments: { url: post, preview: true } },
+          "Preview downloads require an individual Spotify track URL.",
         ],
       ] as const;
       for (const [params, message] of failures)
@@ -742,7 +747,7 @@ printf ready > "$OUTFORM_TEST_READY"
       category: "mcp",
       subject: "outform_download",
       feedback: message,
-      client: { name: "outform-mcp", version: "0.4.1" },
+      client: { name: "outform-mcp", version: packageJson.version },
     });
   });
 });

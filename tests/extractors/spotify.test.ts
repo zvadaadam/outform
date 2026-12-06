@@ -7,6 +7,8 @@ import { createManagedTools } from "../fixtures/tools";
 
 const id = "45m6z2GQIIvert8LxSXcjt";
 const source = `https://open.spotify.com/episode/${id}`;
+const trackId = "3U5JVgI2x4rDyHGObzJfNf";
+const track = `https://open.spotify.com/track/${trackId}`;
 const original = "https://publisher.example/full.mp3";
 const preview = "https://p.scdn.co/mp3-preview/sample";
 function page(entity = {}, audio = {}) {
@@ -40,6 +42,18 @@ function page(entity = {}, audio = {}) {
   })}</script>`;
 }
 
+function trackPage(entity = {}) {
+  return page({
+    id: trackId,
+    type: "track",
+    title: "Unwritten",
+    subtitle: null,
+    artists: [{ name: "Natasha Bedingfield" }],
+    duration: 259333,
+    ...entity,
+  });
+}
+
 describe("Spotify public metadata", () => {
   test("preserves publisher, cover, date and a four-hour original, without using its preview", () => {
     const { result, transfers } = parseSpotifyPage(page(), source);
@@ -66,12 +80,20 @@ describe("Spotify public metadata", () => {
   });
   test("reports explicit unavailability and keeps track metadata without promising music downloads", () => {
     expect(parseSpotifyPage(page({ isPlayable: false }), source).result.issues[0]?.code).toBe("MEDIA_RESTRICTED");
-    const { result, transfers } = parseSpotifyPage(
-      page({ type: "track", subtitle: null, artists: [{ name: "Artist" }] }),
-      source.replace("episode", "track"),
-    );
-    expect(result.author).toBe("Artist");
-    expect(result.issues[0]?.message).toContain("music downloads are not supported");
+    const { result, transfers } = parseSpotifyPage(trackPage(), track);
+    expect(result.author).toBe("Natasha Bedingfield");
+    expect(result.media).toEqual([]);
+    expect(result.issues[0]?.message).toContain(`outform download ${track} --preview`);
+    expect(transfers.size).toBe(0);
+  });
+  test.each([
+    [{ audioPreview: null }, "MEDIA_UNAVAILABLE"],
+    [{ audioPreview: { url: "file:///audio.mp3" } }, "MEDIA_UNAVAILABLE"],
+    [{ isPlayable: false }, "MEDIA_RESTRICTED"],
+  ] as const)("a missing or restricted track preview never falls back to another stream: %j", (entity, code) => {
+    const { result, transfers } = parseSpotifyPage(trackPage(entity), track, true);
+    expect(result.issues[0]?.code).toBe(code);
+    expect(result.media).toEqual([]);
     expect(transfers.size).toBe(0);
   });
   test.each([
@@ -113,7 +135,7 @@ async function fixture(html = page(), failure = "") {
       const url = String(input); appendFileSync(${JSON.stringify(calls)}, JSON.stringify(url) + "\\n");
       const failure = ${JSON.stringify(failure)};
       if (url.includes("/embed/")) return new Response(${JSON.stringify(html)});
-      if (url === ${JSON.stringify(source)}) return failure === "description" ? new Response("Unavailable", {status:403}) : new Response('<meta name="description" content="Full description &amp; publisher notes.">');
+      if ([${JSON.stringify(source)}, ${JSON.stringify(track)}].includes(url)) return failure === "description" ? new Response("Unavailable", {status:403}) : new Response('<meta name="description" content="Full description &amp; publisher notes.">');
       if (failure === "429") return new Response("Wait", {status:429});
       if (failure === "html") return new Response("<html>Access denied</html>", {headers:{"content-type":"text/html"}});
       return new Response(new Uint8Array([73,68,51,4,0,0]), {headers:{"content-type":"audio/mpeg", "content-length":failure === "incomplete" ? "30" : "6"}});
@@ -136,6 +158,40 @@ async function fixture(html = page(), failure = "") {
 }
 
 describe("Spotify CLI and API without media tools", () => {
+  test("a shared track URL requires opt-in and saves only the labeled preview without media tools", async () => {
+    const f = await fixture(trackPage());
+    const args = ["src/bin.ts", "download", `${track}?si=share&utm_source=copy-link`, "--output", f.output, "--json"];
+    const full = await f.run(args);
+    expect(full.exit).toBe(1);
+    expect(full.data.issues[0]).toMatchObject({
+      code: "MEDIA_UNAVAILABLE",
+      message: expect.stringContaining("--preview"),
+    });
+    expect(await readdir(f.root)).not.toContain("downloads");
+    expect(await readFile(f.calls, "utf8")).not.toContain(preview);
+
+    const clip = await f.run([...args, "--preview"]);
+    expect(clip.exit).toBe(0);
+    expect(clip.data.issues).toEqual([]);
+    const [item] = clip.data.media;
+    expect(item).toMatchObject({ kind: "audio", preview: true, url: preview, duration: null });
+    expect(item.file).toEndWith("-preview.mp3");
+    expect(await readFile(item.file)).toEqual(Buffer.from([73, 68, 51, 4, 0, 0]));
+    expect(JSON.parse(await readFile(join(clip.data.directory, "metadata.json"), "utf8"))).toEqual(clip.data);
+    expect(await readFile(f.calls, "utf8")).toContain(preview);
+    expect(await readFile(f.calls, "utf8")).not.toContain(original);
+  });
+
+  test("requesting a preview on an episode fails before fetching the episode or writing files", async () => {
+    const f = await fixture();
+    const result = await f.run(["src/bin.ts", "download", source, "--preview", "--output", f.output, "--json"]);
+    expect(result.exit).toBe(1);
+    expect(result.data.issues[0].code).toBe("INVALID_OPTIONS");
+    const files = await readdir(f.root);
+    expect(files).not.toContain("calls.jsonl");
+    expect(files).not.toContain("downloads");
+  });
+
   test("standard exports explain the missing converter before requesting podcast bytes", async () => {
     const f = await fixture();
     const result = await f.run(["src/bin.ts", "download", source, "--output", f.output, "--json"]);

@@ -51,7 +51,7 @@ Give it a URL or file path. Get back clean content for humans, scripts, and codi
 
 Usage:
   outform <source> [options]
-  outform download <url> [--audio] [--resolution <height>] [--output <directory>] [--json|--text]
+  outform download <url> [--audio] [--preview] [--resolution <height>] [--output <directory>] [--json|--text]
   outform audio <file> [--output <directory>] [--json|--text]
   outform [options]      Read a URL or file path from stdin
   outform doctor [--json]
@@ -70,6 +70,7 @@ Default behavior:
 
 Options:
   --audio                  Save audio only as MP3 (download command)
+  --preview                Save a Spotify track's public audio preview (download command)
   --json                   Output structured JSON
   --text                   Output plain text
   --chapters               Generate missing YouTube chapters with short descriptions
@@ -94,7 +95,7 @@ Commands:
 Media downloads:
   Instagram, X/Twitter, TikTok, Pinterest, Facebook, Reddit, Vimeo, and YouTube post/video URLs.
   Share links (instagram.com/share/..., reddit.com/r/<name>/s/...) are followed to the post.
-  Spotify public podcast audio also works; no music or preview downloads.
+  Spotify episodes can provide public podcast audio. Use --preview for a track's public clip.
   Saves media and metadata.json under ./outform-downloads, or --output <directory>.
   MP4/MP3 exports require ffmpeg/ffprobe; run outform install ffmpeg. Ctrl-C removes temporary files.
   To use your own FFmpeg, set OUTFORM_FFMPEG and OUTFORM_FFPROBE to absolute paths; install then downloads none.
@@ -138,6 +139,7 @@ Save public media and metadata.json in a new folder under ./outform-downloads.
 By default, save MP4 videos, MP3 audio and original images.
 
   --audio               Save audio only as MP3; skip photos
+  --preview             Save a Spotify track's public clip in its original format by default
   --resolution <height> Largest video to fetch, by its shorter side (default 1080)
   --output <dir>        Parent directory for saved files
   --json                Print the download report as JSON
@@ -157,7 +159,7 @@ encoding can take time and slightly change quality. Original mode avoids encodin
 Silent videos remain silent. Audio-only export requires an audio track.
 Use outform install youtube ffmpeg to prepare downloads without Whisper.
 Set OUTFORM_FFMPEG and OUTFORM_FFPROBE (absolute paths, both or neither) to use your own FFmpeg.
-Spotify originals and image-only posts do not need FFmpeg.
+Spotify previews, Spotify original-format downloads and image-only posts need no setup.
 Restricted, removed or rate-limited posts may be unavailable.
 Ctrl-C cancels work and removes temporary files; completed files remain.
 
@@ -166,6 +168,7 @@ Examples:
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --audio --json
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --format original
   outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --resolution 2160
+  outform download 'https://open.spotify.com/track/3U5JVgI2x4rDyHGObzJfNf' --preview
 `.trim();
 
 const AUDIO_HELP = `
@@ -232,7 +235,7 @@ function resolveMediaFormat(values: Record<string, unknown>, converting: boolean
   const format = selected === "mp4" || selected === "mp3" || selected === "original" ? selected : undefined;
   if ((values.audio || converting) && format && format !== "mp3")
     throw new Error("Audio export produces MP3. Use --format mp3, or omit --audio to keep the video.");
-  return format ?? (values.audio || converting ? "mp3" : "mp4");
+  return format ?? (values.audio || converting ? "mp3" : undefined);
 }
 
 function resolveResolution(values: Record<string, unknown>): number | undefined {
@@ -365,6 +368,7 @@ export async function run(args: string[]): Promise<void> {
         chapters: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         audio: { type: "boolean", default: false },
+        preview: { type: "boolean", default: false },
         text: { type: "boolean", default: false },
         output: { type: "string" },
         format: { type: "string" },
@@ -394,6 +398,11 @@ export async function run(args: string[]): Promise<void> {
 
   if (values.version) {
     console.log(`outform v${version}`);
+    return;
+  }
+
+  if (values.preview && command !== "download") {
+    cliError(new Error("Use --preview with outform download and a Spotify track URL."), values.json);
     return;
   }
 
@@ -503,7 +512,7 @@ export async function run(args: string[]): Promise<void> {
       const saveOptions = { directory: options.output, logger: createStderrLogger(), signal: controller.signal };
       const result = converting
         ? await convertAudio(url, saveOptions)
-        : await download(url, { ...saveOptions, format: mediaFormat, resolution });
+        : await download(url, { ...saveOptions, format: mediaFormat, resolution, preview: values.preview });
       await emitOutput(render(result, options.format));
       if (result.issues.length) {
         const saved = result.json.media.filter((asset) => asset.file).length;

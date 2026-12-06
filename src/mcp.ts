@@ -50,7 +50,7 @@ const downloadInput = z.strictObject({
     .string()
     .min(1)
     .describe(
-      "A public post or video link: Instagram, X, TikTok, Pinterest, Facebook, Reddit, Vimeo, YouTube, or a public Spotify podcast episode",
+      "A public post or video link from Instagram, X, TikTok, Pinterest, Facebook, Reddit, Vimeo or YouTube, or a Spotify episode or track link",
     ),
   directory: z
     .string()
@@ -58,6 +58,7 @@ const downloadInput = z.strictObject({
     .optional()
     .describe("An absolute folder; the post gets a new folder inside it. Default ~/Downloads/Outform"),
   audio: z.boolean().optional().describe("Save sound only, as MP3, and skip photos"),
+  preview: z.boolean().optional().describe("Save the public audio preview of a Spotify track"),
   resolution: z
     .number()
     .int()
@@ -248,7 +249,8 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
         const { json } = await download(args.url, {
           // The server runs in whatever folder its host chose, so the CLI's ./outform-downloads does not hold here.
           directory: args.directory ?? join(homedir(), "Downloads", "Outform"),
-          format: args.audio ? "mp3" : "mp4",
+          format: args.audio ? "mp3" : undefined,
+          preview: args.preview,
           ...(args.resolution ? { resolution: args.resolution } : {}),
           ...(args.maxItems ? { maxItems: args.maxItems } : {}),
           publicOnly: true,
@@ -259,7 +261,10 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
         if (!saved.length) return failure(json.issues[0] ?? { code: "DOWNLOAD_FAILED", message: "No file was saved." });
         return answer({
           summary:
-            `Saved ${saved.length} file${saved.length === 1 ? "" : "s"}. Each \`media[].file\` is an absolute path: hand these paths to whatever adds files to your workspace, or read them.` +
+            (args.preview
+              ? "Saved the Spotify track preview."
+              : `Saved ${saved.length} file${saved.length === 1 ? "" : "s"}.`) +
+            " Each `media[].file` is an absolute path: hand these paths to whatever adds files to your workspace, or read them." +
             (json.issues.length ? ` ${json.issues.length} issue(s): see issues.` : ""),
           title: json.title,
           author: json.author,
@@ -268,6 +273,7 @@ export function createOutformMcpServer(skills: SkillCatalog): McpServer {
           media: saved.map((item) => ({
             index: item.index,
             kind: item.kind,
+            ...(item.preview ? { preview: true } : {}),
             file: item.file,
             bytes: item.artifact?.bytes ?? null,
             width: item.width,
