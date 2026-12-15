@@ -361,10 +361,18 @@ export async function verifyMediaFile(
   let verification: MediaFileInfo["verification"] = "transport";
   if (kind === "image") {
     const header = await readHeader(file);
-    if (header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) contentType = "image/png";
-    else if (header[0] === 255 && header[1] === 216 && header[2] === 255) contentType = "image/jpeg";
-    else if (/^GIF8[79]a/.test(header.toString("ascii", 0, 6))) contentType = "image/gif";
-    else if (header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP")
+    if (header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+      contentType = "image/png";
+      if (header.length >= 24 && header.toString("ascii", 12, 16) === "IHDR") {
+        width = header.readUInt32BE(16);
+        height = header.readUInt32BE(20);
+      }
+    } else if (header[0] === 255 && header[1] === 216 && header[2] === 255) contentType = "image/jpeg";
+    else if (header.length >= 10 && /^GIF8[79]a/.test(header.toString("ascii", 0, 6))) {
+      contentType = "image/gif";
+      width = header.readUInt16LE(6);
+      height = header.readUInt16LE(8);
+    } else if (header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP")
       contentType = "image/webp";
     else if (header.toString("ascii", 4, 8) === "ftyp" && /avif|avis/.test(header.toString("ascii", 8)))
       contentType = "image/avif";

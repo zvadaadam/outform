@@ -4,9 +4,11 @@ import { hasCommand } from "../utils/deps";
 import { providedFfmpeg } from "../utils/process";
 import { loginOnlyLink, mediaPlatform, shareLinkPlatform, type MediaPlatform } from "../utils/url";
 import { logProgress, progressReporter, silentLogger, type ExtractLogger } from "../utils/log";
-import { OutformError, mediaError, missingDependencyIssue, invalidOptionsIssue } from "../errors";
-import type { MediaResult, ResolvedMedia, MediaSaveOptions } from "./media/metadata";
-import { loadYtDlpInfo, resolveYtDlpInfo, downloadYtDlpMedia } from "./media/yt-dlp";
+import { OutformError, mediaError, missingDependencyIssue, invalidOptionsIssue, stopsDownload } from "../errors";
+import type { MediaAsset, MediaResult, MediaTransfer, ResolvedMedia, MediaSaveOptions } from "./media/metadata";
+import { resolveArena } from "./media/arena";
+import { resolveXGallery, xGalleryId } from "./media/x";
+import { downloaderIssues, loadYtDlpInfo, resolveYtDlpInfo, downloadYtDlpMedia } from "./media/yt-dlp";
 import { resolveTikTok } from "./media/tiktok";
 import { resolvePinterest } from "./media/pinterest";
 import { resolveSpotify, spotifyPost } from "./media/spotify";
@@ -14,16 +16,23 @@ import { downloadHttpMedia, resolveShareLink } from "./media/http";
 import { checkDuration, convertMediaAudio, convertMediaVideo, hashMediaFile, verifyMediaFile } from "./media/files";
 export type { MediaAsset, MediaResult } from "./media/metadata";
 
-export function mediaDependencies(platform: MediaPlatform | null): string[] {
-  if (platform === "spotify") return [];
-  return platform === "youtube" ? ["yt-dlp", "deno"] : ["yt-dlp"];
+const platformNames: Partial<Record<MediaPlatform, string>> = { arena: "Are.na", x: "X" };
+
+type Resolver = (url: string, options: MediaSaveOptions) => Promise<ResolvedMedia>;
+const directResolvers: Partial<Record<MediaPlatform, Resolver>> = {
+  arena: resolveArena,
+  spotify: (url, options) => resolveSpotify(url, options.signal, options.preview),
+};
+
+export async function inspectMediaTools(url: string) {
+  const platform = mediaPlatform(url);
+  // A gallery can be read without yt-dlp. A streaming slide may need it later.
+  if (platform && (directResolvers[platform] || (platform === "x" && xGalleryId(url)))) return [];
+  return downloaderIssues(url, platform);
 }
 
-async function loadMedia(
-  link: string,
-  logger: ExtractLogger,
-  { signal, publicOnly = false, preview = false }: Pick<MediaSaveOptions, "signal" | "publicOnly" | "preview">,
-): Promise<ResolvedMedia> {
+async function loadMedia(link: string, logger: ExtractLogger, options: MediaSaveOptions): Promise<ResolvedMedia> {
+  const { signal, publicOnly = false, preview = false } = options;
   signal?.throwIfAborted();
   if (preview && (mediaPlatform(link) !== "spotify" || spotifyPost(link).kind !== "track"))
     throw new OutformError(invalidOptionsIssue("Preview downloads require an individual Spotify track URL."));
@@ -44,30 +53,24 @@ async function loadMedia(
   const platform = mediaPlatform(url);
   if (!platform)
     throw mediaError(
-      "Use a post or video URL from Instagram, X/Twitter, TikTok, Pinterest, Spotify, Facebook, Reddit, Vimeo, or YouTube.",
+      "Use a public media URL from Are.na, Instagram, X/Twitter, TikTok, Pinterest, Spotify, Facebook, Reddit, Vimeo, or YouTube.",
       url,
     );
-  for (const dependency of mediaDependencies(platform)) {
-    if (!(await hasCommand(dependency)))
-      throw new OutformError(
-        missingDependencyIssue({
-          capability: "media",
-          dependency,
-          setupTarget: "youtube",
-          installHints: ["outform install youtube"],
-          url,
-          urlType: "media",
-        }),
-      );
+  const name = platformNames[platform] ?? platform;
+  logProgress(`Reading public ${name} media...`, logger);
+  const direct = directResolvers[platform];
+  if (direct) return direct(url, options);
+  if (platform === "x") {
+    const gallery = await resolveXGallery(url, options);
+    if (gallery) return gallery;
   }
-  logProgress(`Reading public ${platform} media...`, logger);
+  const [missing] = await downloaderIssues(url, platform);
+  if (missing) throw new OutformError(missing);
   switch (platform) {
     case "tiktok":
       return resolveTikTok(url, signal, publicOnly);
     case "pinterest":
       return resolvePinterest(url, signal, publicOnly);
-    case "spotify":
-      return resolveSpotify(url, signal, preview);
     default:
       return resolveYtDlpInfo(await loadYtDlpInfo(url, platform, url, signal, publicOnly), url, platform);
   }
@@ -101,10 +104,12 @@ function failureFor(error: unknown, source: string, signal?: AbortSignal): Outfo
   });
 }
 
+type DownloadOptions = MediaSaveOptions & { signal: AbortSignal };
+
 async function operation(
   source: string,
   options: MediaSaveOptions,
-  run: (options: MediaSaveOptions & { signal: AbortSignal }) => Promise<MediaResult>,
+  run: (options: DownloadOptions) => Promise<MediaResult>,
 ) {
   // A half-set or relative OUTFORM_FFMPEG/OUTFORM_FFPROBE is refused before any request is made.
   providedFfmpeg();
@@ -152,9 +157,12 @@ export async function downloadMedia(
   logger: ExtractLogger = silentLogger,
   options: MediaSaveOptions = {},
 ): Promise<MediaResult> {
-  return operation(url, options, async (controlled) =>
-    saveMedia(await loadMedia(url, logger, controlled), directory, logger, controlled),
-  );
+  return operation(url, options, async (controlled) => {
+    const resolved = await loadMedia(url, logger, controlled);
+    // Archive a channel in its source formats unless the caller asked for an export.
+    const format = resolved.result.channelItems && options.format === undefined ? "original" : controlled.format;
+    return saveMedia(resolved, directory, logger, { ...controlled, format });
+  });
 }
 
 export async function convertAudioFile(
@@ -208,39 +216,53 @@ export async function convertAudioFile(
   });
 }
 
-async function saveMedia(
-  { result, transfers }: ResolvedMedia,
-  directory: string,
-  logger: ExtractLogger,
-  options: MediaSaveOptions & { signal: AbortSignal },
-): Promise<MediaResult> {
-  const url = result.source;
-  if (!result.media.length)
-    throw new OutformError(result.issues[0] ?? mediaError("No public media is available for download.", url).issue);
-  if (options.format === "mp3") {
-    result.media = result.media.filter((asset) => asset.kind !== "image");
-    if (!result.media.length)
-      throw mediaError("This post contains no audio or video. Photos cannot be converted to MP3.", url);
+async function acquireMedia(
+  transfer: MediaTransfer,
+  asset: MediaAsset,
+  stage: string,
+  url: string,
+  options: DownloadOptions,
+  progress: (fraction: number) => void,
+): Promise<string> {
+  if (transfer.type === "yt-dlp") return downloadYtDlpMedia(transfer.info, stage, url, options, progress);
+  if (transfer.type === "file") return transfer.path;
+
+  let failure: unknown = new Error("No media URL was returned.");
+  for (const candidate of transfer.candidates) {
+    try {
+      const file = await downloadHttpMedia(candidate.url, asset.kind, stage, url, options, progress);
+      // A CDN can send an error page with an image MIME type. Keep alternate URLs available until verification.
+      if (asset.kind === "image")
+        asset.artifact = await verifyMediaFile(file, asset.kind, url, options, options.signal, false);
+      asset.url = candidate.url;
+      asset.width = candidate.width ?? null;
+      asset.height = candidate.height ?? null;
+      return file;
+    } catch (error) {
+      options.signal.throwIfAborted();
+      if (error instanceof OutformError && stopsDownload(error)) throw error;
+      failure = error;
+      for (const name of await readdir(stage)) await rm(join(stage, name), { force: true });
+    }
   }
-  if (options.maxItems !== undefined && result.media.length > options.maxItems)
-    throw mediaError(`This post exceeds the ${options.maxItems}-item limit.`, url, "LIMIT_EXCEEDED");
-  const nativeFiles = result.media.some((asset) => asset.kind !== "image");
+  throw failure;
+}
+
+/** Check native dependencies once per export, before creating any directories. */
+async function checkExportTools({ result, transfers }: ResolvedMedia, options: MediaSaveOptions): Promise<boolean> {
+  if (!result.media.some((asset) => asset.kind !== "image")) return false;
+  const url = result.source;
   // Checked when the operation started; here only to name a provided file that is missing.
-  const provided = nativeFiles ? providedFfmpeg() : null;
-  const exporting = nativeFiles && options.format !== "original";
+  const provided = providedFfmpeg();
+  const exporting = options.format !== "original";
+  const requiresProbe = exporting || options.maxDuration !== undefined || options.verification === "decode";
   const needsFfmpeg =
     exporting ||
-    (nativeFiles && options.verification === "decode") ||
+    options.verification === "decode" ||
     [...transfers.values()].some((transfer) => transfer.type === "yt-dlp");
-  const canProbe = nativeFiles && (await hasCommand("ffprobe"));
+  const canProbe = await hasCommand("ffprobe");
   const missing =
-    needsFfmpeg && !(await hasCommand("ffmpeg"))
-      ? "ffmpeg"
-      : nativeFiles &&
-          !canProbe &&
-          (exporting || options.maxDuration !== undefined || options.verification === "decode")
-        ? "ffprobe"
-        : null;
+    needsFfmpeg && !(await hasCommand("ffmpeg")) ? "ffmpeg" : !canProbe && requiresProbe ? "ffprobe" : null;
   if (missing) {
     const variable = `OUTFORM_${missing.toUpperCase()}`;
     const issue = missingDependencyIssue({
@@ -258,95 +280,131 @@ async function saveMedia(
     if (provided) delete issue.setupCommand;
     throw new OutformError(issue);
   }
+  return canProbe;
+}
+
+interface ExportContext {
+  url: string;
+  local: boolean;
+  canProbe: boolean;
+  options: DownloadOptions;
+  logger: ExtractLogger;
+}
+
+// Prepare a copy. Until the rename succeeds the manifest should describe the original source.
+async function prepareMedia(
+  transfer: MediaTransfer,
+  original: MediaAsset,
+  stage: string,
+  { url, local, canProbe, options, logger }: ExportContext,
+  progress: (fraction: number) => void,
+) {
+  const asset = { ...original };
+  let file = await acquireMedia(transfer, asset, stage, url, options, progress);
+  if (asset.kind !== "image" && options.format !== "original") {
+    const audio = options.format === "mp3" || asset.kind === "audio";
+    if (audio) logProgress("Preparing MP3 audio...", logger);
+    const converted = audio
+      ? await convertMediaAudio(file, stage, url, options, options.signal)
+      : await convertMediaVideo(file, stage, url, options, options.signal, logger);
+    asset.artifact = converted.artifact;
+    if (converted.file !== file) {
+      const { width, height, duration } = local ? converted.original : asset;
+      asset.sourceMedia = {
+        kind: local ? converted.original.kind : asset.kind,
+        url: asset.url,
+        width,
+        height,
+        duration,
+      };
+      asset.artifact.inputSha256 = await hashMediaFile(file, options.signal);
+      asset.url = null;
+    }
+    asset.kind = audio ? "audio" : "video";
+    asset.width = converted.artifact.width;
+    asset.height = converted.artifact.height;
+    asset.duration = converted.artifact.duration;
+    file = converted.file;
+  } else {
+    asset.artifact ??= await verifyMediaFile(file, asset.kind, url, options, options.signal, canProbe);
+    asset.duration ??= asset.artifact.duration;
+    // The saved file can differ from the dimensions advertised for the post.
+    if (asset.artifact.width && asset.artifact.height) {
+      asset.width = asset.artifact.width;
+      asset.height = asset.artifact.height;
+    }
+  }
+  return { file, asset, sha256: asset.artifact.sha256 };
+}
+
+async function saveMedia(
+  resolved: ResolvedMedia,
+  directory: string,
+  logger: ExtractLogger,
+  options: DownloadOptions,
+): Promise<MediaResult> {
+  const { result, transfers } = resolved;
+  const url = result.source;
+  if (!result.media.length && !result.channelItems?.length)
+    throw new OutformError(result.issues[0] ?? mediaError("No public media is available for download.", url).issue);
+  if (options.format === "mp3") {
+    result.media = result.media.filter((asset) => asset.kind !== "image");
+    if (!result.media.length)
+      throw mediaError("This post contains no audio or video. Photos cannot be converted to MP3.", url);
+  }
+  if (options.maxItems !== undefined && result.media.length > options.maxItems)
+    throw mediaError(`This post exceeds the ${options.maxItems}-item limit.`, url, "LIMIT_EXCEEDED");
+  const canProbe = await checkExportTools(resolved, options);
+  const context = { url, local: result.platform === "local", canProbe, options, logger };
+  options.signal.throwIfAborted();
   await mkdir(resolve(directory), { recursive: true });
   const safeId = result.id.replace(/[^\w-]/g, "_").slice(0, 80) || "post";
   result.directory = await mkdtemp(join(resolve(directory), `${result.platform}-${safeId}-`));
-  const lastIndex = Math.max(...result.media.map((asset) => asset.index));
-  for (const asset of result.media) {
+  const lastIndex = result.media.reduce((max, asset) => Math.max(max, asset.index), 0);
+  const digits = Math.max(3, String(lastIndex).length);
+  const channelHashes = result.channelItems ? new Map<string, number>() : null;
+  const duplicates = new Map<number, number>();
+  for (const [offset, asset] of result.media.entries()) {
     const stage = await mkdtemp(join(result.directory, ".download-"));
     try {
       options.signal.throwIfAborted();
       checkDuration(asset.duration, options, url);
-      const step = `${result.platform === "local" ? "Converting" : "Downloading"} ${asset.kind} ${asset.index}/${lastIndex}...`;
-      const position = { item: asset.index, items: lastIndex };
+      // Metadata-only entries and skipped photos retain source positions, but take no transfer time.
+      const position = { item: offset + 1, items: result.media.length };
+      const step = `${result.platform === "local" ? "Converting" : "Downloading"} ${asset.kind} ${position.item}/${position.items}...`;
       logProgress(step, logger, position);
       const progress = progressReporter(step, position, logger);
       const transfer = transfers.get(asset.index);
       if (!transfer) throw new Error("No download instructions were returned for this item.");
-      let file: string;
-      if (transfer.type === "yt-dlp") file = await downloadYtDlpMedia(transfer.info, stage, url, options, progress);
-      else if (transfer.type === "file") file = transfer.path;
-      else {
-        if (asset.kind === "video") throw new Error("Direct video downloads are not supported by this provider.");
-        let saved: string | undefined;
-        let failure: unknown = new Error("No media URL was returned.");
-        for (const candidate of transfer.candidates) {
-          try {
-            saved = await downloadHttpMedia(candidate.url, asset.kind, stage, url, options, progress);
-            asset.url = candidate.url;
-            asset.width = candidate.width ?? null;
-            asset.height = candidate.height ?? null;
-            break;
-          } catch (error) {
-            options.signal.throwIfAborted();
-            if (error instanceof OutformError && ["RATE_LIMITED", "LIMIT_EXCEEDED"].includes(error.code)) throw error;
-            failure = error;
-            for (const name of await readdir(stage)) await rm(join(stage, name), { force: true });
-          }
-        }
-        if (!saved) throw failure;
-        file = saved;
-      }
-      if (asset.kind !== "image" && options.format !== "original") {
-        const audio = options.format === "mp3" || asset.kind === "audio";
-        if (audio) logProgress("Preparing MP3 audio...", logger);
-        const converted = audio
-          ? await convertMediaAudio(file, stage, url, options, options.signal)
-          : await convertMediaVideo(file, stage, url, options, options.signal, logger);
-        asset.artifact = converted.artifact;
-        if (converted.file !== file) {
-          asset.sourceMedia = {
-            kind: result.platform === "local" ? converted.original.kind : asset.kind,
-            url: asset.url,
-            width: result.platform === "local" ? converted.original.width : asset.width,
-            height: result.platform === "local" ? converted.original.height : asset.height,
-            duration: result.platform === "local" ? converted.original.duration : asset.duration,
-          };
-          asset.artifact.inputSha256 = await hashMediaFile(file, options.signal);
-          asset.url = null;
-        }
-        asset.kind = audio ? "audio" : "video";
-        asset.width = converted.artifact.width;
-        asset.height = converted.artifact.height;
-        asset.duration = converted.artifact.duration;
-        file = converted.file;
-      } else {
-        asset.artifact = await verifyMediaFile(file, asset.kind, url, options, options.signal, canProbe);
-        asset.duration ??= asset.artifact.duration;
-        // The details describe the best rendition; a resolution limit can save a smaller one.
-        if (asset.kind === "video" && asset.artifact.width && asset.artifact.height) {
-          asset.width = asset.artifact.width;
-          asset.height = asset.artifact.height;
-        }
-      }
+      const prepared = await prepareMedia(transfer, asset, stage, context, progress);
       options.signal.throwIfAborted();
+      // Separate blocks can reference the same bytes via different CDN URLs.
+      const previous = channelHashes?.get(prepared.sha256);
+      if (previous !== undefined) {
+        duplicates.set(asset.index, previous);
+        continue;
+      }
       const destination = join(
         result.directory,
-        `${String(asset.index).padStart(3, "0")}-${asset.id.replace(/[^\w-]/g, "_").slice(0, 80)}${extname(file)}`,
+        `${String(asset.index).padStart(digits, "0")}-${asset.id.replace(/[^\w-]/g, "_").slice(0, 80)}${extname(prepared.file)}`,
       );
-      await rename(file, destination);
-      asset.file = destination;
+      await rename(prepared.file, destination);
+      result.media[offset] = { ...prepared.asset, file: destination };
+      channelHashes?.set(prepared.sha256, asset.index);
     } catch (error) {
       const failure = failureFor(error, url, options.signal);
-      delete asset.artifact;
-      result.issues.push({ ...failure.issue, message: `Item ${asset.index}: ${failure.message}` });
-      if (["RATE_LIMITED", "DOWNLOAD_CANCELLED", "DOWNLOAD_TIMEOUT", "LIMIT_EXCEEDED"].includes(failure.code)) {
-        result.issues[result.issues.length - 1]!.message += " Remaining items were not attempted.";
-        break;
-      }
+      const stop = stopsDownload(failure);
+      const remaining = stop && offset + 1 < result.media.length ? " Remaining items were not attempted." : "";
+      result.issues.push({ ...failure.issue, message: `Item ${asset.index}: ${failure.message}${remaining}` });
+      if (stop) break;
     } finally {
       await rm(stage, { recursive: true, force: true });
     }
+  }
+  if (result.channelItems && duplicates.size) {
+    result.media = result.media.filter((asset) => !duplicates.has(asset.index));
+    for (const item of result.channelItems)
+      if (item.mediaIndex !== null) item.mediaIndex = duplicates.get(item.mediaIndex) ?? item.mediaIndex;
   }
   await writeFile(
     join(result.directory, "metadata.json"),

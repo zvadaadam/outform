@@ -27,7 +27,7 @@ export function parseSpotifyPage(html: string, source: string, previewOnly = fal
     data = script ? JSON.parse(script) : null;
   } catch {
     throw mediaError(
-      "Spotify returned unreadable metadata. Retry later; if it persists, report the public URL with outform feedback.",
+      "Spotify returned unreadable metadata. Retry later. If the problem persists, use outform feedback with the command and error, omitting the source URL.",
       source,
     );
   }

@@ -46,12 +46,25 @@ export function buildMediaJson(result: MediaResult): MediaJsonOutput {
   return { type: "media", ...result };
 }
 
+function channelIndex(result: MediaResult): string[] {
+  const lines: string[] = [];
+  for (const item of result.channelItems ?? []) {
+    const ref = item.mediaIndex === null ? "metadata only" : `media ${item.mediaIndex}`;
+    lines.push("", `${item.index}. ${item.title} (${item.type}, ${ref})`, `   ${item.source}`);
+    if (item.linkedUrl) lines.push(`   ${item.linkedUrl}`);
+    if (item.description) lines.push(item.description);
+  }
+  return lines;
+}
+
 export function formatMediaMarkdown(result: MediaResult): string {
   const lines = [`# ${result.title}`, "", `**Platform:** ${result.platform}`, `**Source:** ${result.source}`];
+  if (result.linkedUrl) lines.push(`**Linked page:** ${result.linkedUrl}`);
   if (result.author) lines.push(`**Author:** ${result.author}`);
   if (result.uploadDate) lines.push(`**Uploaded:** ${result.uploadDate}`);
   if (result.thumbnail) lines.push(`Thumbnail: ${result.thumbnail}`);
   if (result.description) lines.push("", "## Description", "", result.description);
+  if (result.channelItems) lines.push("", "## Channel contents", channelIndex(result).join("\n"));
   lines.push("", "## Media", "");
   if (!result.media.length) lines.push("No public media download is available.");
   for (const asset of result.media) {
@@ -70,10 +83,12 @@ export function formatMediaMarkdown(result: MediaResult): string {
 
 export function formatMediaText(result: MediaResult): string {
   const lines = [result.title, `Platform: ${result.platform}`, `Source: ${result.source}`];
+  if (result.linkedUrl) lines.push(`Linked page: ${result.linkedUrl}`);
   if (result.author) lines.push(`Author: ${result.author}`);
   if (result.uploadDate) lines.push(`Uploaded: ${result.uploadDate}`);
   if (result.thumbnail) lines.push(`Thumbnail: ${result.thumbnail}`);
   if (result.description) lines.push("", result.description);
+  if (result.channelItems) lines.push(channelIndex(result).join("\n"), "", "Media");
   for (const asset of result.media)
     lines.push(
       "",

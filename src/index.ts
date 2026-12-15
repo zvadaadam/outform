@@ -39,4 +39,4 @@ export type { Chapter, TranscriptSegment } from "./utils/vtt";
 export type { MediaAsset, MediaResult } from "./extractors/media";
 export type { MediaPlatform } from "./utils/url";
 
-export type { MediaFileInfo } from "./extractors/media/metadata";
+export type { ChannelItem, MediaFileInfo } from "./extractors/media/metadata";

@@ -17,7 +17,7 @@ Usage:
 Options:
   --message <text>          Specific, actionable feedback (required)
   --category <name>         Category (default: cli); any name without whitespace, max 64 characters
-  --subject <item>          Exact command, API method, skill, or documentation URL
+  --subject <item>          Command, API method, skill, or documentation page
   --task <goal>            Reproducible failed task (requires --expected and --actual)
   --expected <outcome>     Correct outcome
   --actual <outcome>       Observed outcome
@@ -30,11 +30,12 @@ Options:
   --json                   Print the delivery result, thread, guidance, and ask as JSON
   --help                   Show this help
 
-Only the feedback command sends reports. Never include secrets or unrelated files.
+Only the feedback command sends reports. Omit source URLs, share tokens, secrets and unrelated files.
+When present, processing_status describes issue routing after Hivenet receives the report.
 DO_NOT_TRACK=1 disables automatically collected context.
 If delivery throws before returning a receipt, --json reports queued: null (queue status unknown).
 For JSON input and category discovery, use:
-  npx --yes hivenet@^0.7.0 --registry https://hivenet.app --to outform --help
+  npx --yes hivenet@^0.7.8 --registry https://hivenet.app --to outform --help
 Dashboard: https://hivenet.app/p/outform`;
 
 /** Sends feedback to Outform, labelled with the client it came through: the CLI by default, or the MCP server. */
@@ -134,6 +135,23 @@ export function parseFeedbackArgs(args: string[]): { options: FeedbackOptions; j
   };
 }
 
+/** Delivery confirms receipt. An issue may still be waiting for routing or have been rejected. */
+export function feedbackReceipt({
+  thread,
+  processing_status,
+}: Extract<SendFeedbackResult, { delivered: true }>["response"]): string {
+  const receipt = `Hivenet received feedback on thread ${thread}.`;
+  if (!processing_status) return receipt;
+  const detail = {
+    queued: "The report is queued for processing.",
+    processing: "Hivenet is processing the report.",
+    linked: "Hivenet linked the report to an issue.",
+    rejected: "Hivenet rejected the report during processing.",
+    failed: "Hivenet could not process the report.",
+  };
+  return `${receipt} ${detail[processing_status]}`;
+}
+
 export async function runFeedbackCommand(args: string[], send = submitFeedback): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write(FEEDBACK_HELP + "\n");
@@ -168,13 +186,15 @@ export async function runFeedbackCommand(args: string[], send = submitFeedback):
   if (json) process.stdout.write(JSON.stringify(output, null, 2) + "\n");
   if (!result.delivered) {
     logError(
-      `Feedback was not delivered. ${result.queued ? "Saved in Hivenet's local outbox; use `npx --yes hivenet@^0.7.0 flush` to retry." : result.error}`,
+      `Feedback was not delivered. ${result.queued ? "Saved in Hivenet's local outbox; use `npx --yes hivenet@^0.7.8 flush` to retry." : result.error}`,
     );
     process.exitCode = 1;
     return;
   }
   if (json) return;
-  logSuccess(`Feedback delivered. Thread: ${result.response.thread}`);
+  const { processing_status } = result.response;
+  const report = processing_status === "failed" || processing_status === "rejected" ? logError : logSuccess;
+  report(feedbackReceipt(result.response));
   log(
     `Follow up with something new: outform feedback --resume ${result.response.thread} --message "<new observations>"`,
   );

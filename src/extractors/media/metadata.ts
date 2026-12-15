@@ -38,7 +38,7 @@ export interface MediaSaveOptions {
   format?: "mp4" | "mp3" | "original";
   /** Save a Spotify track's public preview. Defaults to its original format. */
   preview?: boolean;
-  /** Largest video to fetch, by its shorter side in pixels. MP4 defaults to 1080; original takes the best unless set. */
+  /** Preferred maximum on the shorter side. If all renditions are larger, select the smallest. MP4 defaults to 1080. */
   resolution?: number;
   signal?: AbortSignal;
   maxBytes?: number;
@@ -60,10 +60,22 @@ export interface MediaResult {
   author: string | null;
   thumbnail: string | null;
   source: string;
+  /** External page credited by an Are.na block. Outform does not follow this link. */
+  linkedUrl?: string;
+  /** One entry per public Are.na channel item, including text, links and nested channels. */
+  channelItems?: ChannelItem[];
   uploadDate: string | null;
   media: MediaAsset[];
   directory: string | null;
   issues: OutformIssue[];
+}
+
+export interface ChannelItem
+  extends Pick<MediaResult, "id" | "title" | "description" | "author" | "uploadDate" | "source" | "linkedUrl"> {
+  index: number;
+  type: string;
+  /** The matching media[].index. Duplicates share the first file. Metadata-only items have no media index. */
+  mediaIndex: number | null;
 }
 
 export function record(value: unknown): value is Info {
@@ -92,6 +104,7 @@ export interface MediaCandidate {
   width?: number | null;
   height?: number | null;
 }
+
 export type MediaTransfer =
   | { type: "http"; candidates: MediaCandidate[] }
   | { type: "yt-dlp"; info: Info }

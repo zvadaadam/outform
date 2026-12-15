@@ -2,8 +2,9 @@ import { writeFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { collectText, spawn, toolPath } from "../../utils/process";
+import { hasCommand } from "../../utils/deps";
 import type { MediaPlatform } from "../../utils/url";
-import { mediaError, mediaSourceFailure, type OutformIssue } from "../../errors";
+import { mediaError, mediaSourceFailure, missingDependencyIssue, type OutformIssue } from "../../errors";
 import {
   record,
   records,
@@ -212,6 +213,24 @@ export function parseMediaInfo(info: Info, source: string, platform: MediaPlatfo
     directory: null,
     issues,
   };
+}
+
+export async function downloaderIssues(url: string, platform: MediaPlatform | null): Promise<OutformIssue[]> {
+  const issues: OutformIssue[] = [];
+  for (const dependency of platform === "youtube" ? ["yt-dlp", "deno"] : ["yt-dlp"]) {
+    if (await hasCommand(dependency)) continue;
+    issues.push(
+      missingDependencyIssue({
+        capability: "media",
+        dependency,
+        setupTarget: "youtube",
+        installHints: ["outform install youtube"],
+        url,
+        urlType: "media",
+      }),
+    );
+  }
+  return issues;
 }
 
 export async function loadYtDlpInfo(

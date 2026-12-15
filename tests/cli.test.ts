@@ -2,7 +2,11 @@ import { describe, test, expect } from "bun:test";
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { basename, join } from "path";
+import { mediaPlatform } from "../src/utils/url";
 import { createManagedTools } from "./fixtures/tools";
+import { serveDocuments } from "./fixtures/documents";
+
+const docs = serveDocuments();
 
 const CLI = [process.execPath, "run", "src/bin.ts"];
 const NO_TOOLS_ENV = { PATH: "/tmp/outform-no-tools", OUTFORM_TOOLS_DIR: "/tmp/outform-no-tools" };
@@ -143,6 +147,8 @@ describe("CLI error handling", () => {
     ["--resolution", "abc", "--json"],
     ["--resolution", "0", "--json"],
     ["--resolution", "-720", "--json"],
+    ["--max-items", "0", "--json"],
+    ["--max-items", "1.5", "--json"],
   ])("rejects invalid or conflicting export choices before requesting tools: %j", async (...args) => {
     const result = await collect(run(["download", "https://youtu.be/abc123def45", ...args], NO_TOOLS_ENV));
     expect(result.exitCode).toBe(1);
@@ -162,6 +168,14 @@ describe("CLI error handling", () => {
     const { stdout } = await collect(run(["download", "--help"]));
     expect(stdout).toContain("--resolution <height>");
     expect(stdout).toContain("up to 1080p by default");
+    expect(stdout).toContain("--max-items <count>");
+    expect(stdout).toContain("Are.na channels");
+  });
+
+  test("--max-items applies only to downloads", async () => {
+    const result = await collect(run(["./README.md", "--max-items", "4", "--json"], NO_TOOLS_ENV));
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout).issues[0].message).toBe("Use --max-items with outform download.");
   });
 
   test("no source prints error to stderr and exits 1", async () => {
@@ -247,7 +261,7 @@ describe("CLI YouTube handling", () => {
   });
 
   test("--lang flag is silently ignored for non-YouTube URLs", async () => {
-    const { stdout, exitCode } = await collect(run(["--lang", "fr", "https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run(["--lang", "fr", docs.article]));
     expect(exitCode).toBe(0);
     expect(stdout).toContain("# ");
     expect(stdout.length).toBeGreaterThan(1000);
@@ -256,14 +270,14 @@ describe("CLI YouTube handling", () => {
 
 describe("CLI compatibility aliases", () => {
   test("--provider none skips AI summary", async () => {
-    const { stdout, exitCode } = await collect(run(["--provider", "none", "https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run(["--provider", "none", docs.article]));
     expect(exitCode).toBe(0);
     expect(stdout).not.toContain("## Summary");
     expect(stdout).toContain("## Content");
   });
 
   test("legacy --raw and --stdout flags still work", async () => {
-    const { stdout, exitCode } = await collect(run(["--raw", "--stdout", "https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run(["--raw", "--stdout", docs.article]));
     expect(exitCode).toBe(0);
     expect(stdout).toContain("# ");
     expect(stdout).toContain("## Content");
@@ -271,6 +285,22 @@ describe("CLI compatibility aliases", () => {
 });
 
 describe("CLI --help content", () => {
+  test("published media examples use templates without embedding real post or account links", async () => {
+    const examples = [
+      ["README", await readFile("README.md", "utf8")],
+      ["usage skill", await readFile("skills/outform/SKILL.md", "utf8")],
+      ["CLI help", (await collect(run(["--help"]))).stdout],
+      ["download help", (await collect(run(["download", "--help"]))).stdout],
+    ] as const;
+    for (const [label, content] of examples) {
+      expect(content, label).toContain("<video-id>");
+      // Check supported URLs instead of recording a list of private links in a test.
+      for (const [url] of content.matchAll(/https?:\/\/[^\s'"`\])]+/gi)) {
+        expect(mediaPlatform(url), `Replace the media URL in ${label} with a template`).toBeNull();
+      }
+    }
+  });
+
   test("--help documents chapters and output flags", async () => {
     const { stdout, exitCode } = await collect(run(["--help"]));
     expect(exitCode).toBe(0);
@@ -288,10 +318,10 @@ describe("CLI --help content", () => {
 
 describe("CLI web extraction end-to-end", () => {
   test("default mode outputs markdown to stdout", async () => {
-    const { stdout, stderr, exitCode } = await collect(run(["https://paulgraham.com/superlinear.html"]));
+    const { stdout, stderr, exitCode } = await collect(run([docs.article]));
     expect(exitCode).toBe(0);
     expect(stdout).toContain("# ");
-    expect(stdout).toContain("paulgraham.com");
+    expect(stdout).toContain(docs.article);
     expect(stdout).toContain("Content");
     expect(stdout.length).toBeGreaterThan(1000);
     expect(stderr).toContain("Detected type: web");
@@ -299,19 +329,19 @@ describe("CLI web extraction end-to-end", () => {
   });
 
   test("--json outputs valid JSON", async () => {
-    const { stdout, exitCode } = await collect(run(["--json", "https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run(["--json", docs.article]));
     expect(exitCode).toBe(0);
     const parsed = JSON.parse(stdout);
     expect(parsed.type).toBe("web");
-    expect(parsed.source).toBe("https://paulgraham.com/superlinear.html");
+    expect(parsed.source).toBe(docs.article);
     expect(parsed.content.length).toBeGreaterThan(1000);
     expect(parsed).not.toHaveProperty("summary");
   });
 
   test("--text outputs plain text", async () => {
-    const { stdout, exitCode } = await collect(run(["--text", "https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run(["--text", docs.article]));
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("Source: https://paulgraham.com/superlinear.html");
+    expect(stdout).toContain(`Source: ${docs.article}`);
     expect(stdout).not.toContain("# ");
     expect(stdout).not.toContain("**");
   });
@@ -322,9 +352,7 @@ describe("CLI web extraction end-to-end", () => {
     await rm(outputPath, { force: true });
 
     try {
-      const { stdout, stderr, exitCode } = await collect(
-        run(["--output", outputPath, "https://paulgraham.com/superlinear.html"]),
-      );
+      const { stdout, stderr, exitCode } = await collect(run(["--output", outputPath, docs.article]));
       expect(exitCode).toBe(0);
       expect(stdout).toBe("");
       expect(stderr).toContain(`Saved to ${outputPath}`);
@@ -340,7 +368,7 @@ describe("CLI web extraction end-to-end", () => {
 
 describe("CLI PDF extraction end-to-end", () => {
   test("default mode extracts PDF content", async () => {
-    const { stdout, stderr, exitCode } = await collect(run(["https://arxiv.org/pdf/2301.00001.pdf"]));
+    const { stdout, stderr, exitCode } = await collect(run([docs.pdf]));
     expect(exitCode).toBe(0);
     expect(stdout).toContain("# ");
     expect(stdout).toContain("Pages:");
@@ -352,7 +380,7 @@ describe("CLI PDF extraction end-to-end", () => {
 
 describe("CLI Content-Type PDF detection", () => {
   test("URL serving PDF without .pdf extension is detected via Content-Type", async () => {
-    const { stdout, stderr, exitCode } = await collect(run(["https://arxiv.org/pdf/2301.00001"]));
+    const { stdout, stderr, exitCode } = await collect(run([docs.extensionless]));
     expect(exitCode).toBe(0);
     expect(stderr).toContain("Detected type: pdf");
     expect(stdout).toContain("# ");
@@ -368,9 +396,7 @@ describe("CLI output file formats", () => {
     await rm(outputPath, { force: true });
 
     try {
-      const { stdout, exitCode } = await collect(
-        run(["--json", "--output", outputPath, "https://paulgraham.com/superlinear.html"]),
-      );
+      const { stdout, exitCode } = await collect(run(["--json", "--output", outputPath, docs.article]));
       expect(exitCode).toBe(0);
       expect(stdout).toBe("");
 
@@ -388,9 +414,7 @@ describe("CLI output file formats", () => {
     await rm(outputPath, { force: true });
 
     try {
-      const { stdout, exitCode } = await collect(
-        run(["--text", "--output", outputPath, "https://paulgraham.com/superlinear.html"]),
-      );
+      const { stdout, exitCode } = await collect(run(["--text", "--output", outputPath, docs.article]));
       expect(exitCode).toBe(0);
       expect(stdout).toBe("");
 
@@ -404,7 +428,7 @@ describe("CLI output file formats", () => {
 
 describe("CLI output quality validation", () => {
   test("web markdown output contains no HTML noise", async () => {
-    const { stdout, exitCode } = await collect(run(["https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run([docs.article]));
     expect(exitCode).toBe(0);
     expect(stdout).not.toMatch(/<script[\s>]/);
     expect(stdout).not.toMatch(/<div[\s>]/);
@@ -418,7 +442,7 @@ describe("CLI output quality validation", () => {
   });
 
   test("PDF markdown output contains no HTML noise", async () => {
-    const { stdout, exitCode } = await collect(run(["https://arxiv.org/pdf/2301.00001.pdf"]));
+    const { stdout, exitCode } = await collect(run([docs.pdf]));
     expect(exitCode).toBe(0);
     expect(stdout).not.toMatch(/<div[\s>]/);
     expect(stdout).not.toMatch(/<span[\s>]/);
@@ -428,14 +452,14 @@ describe("CLI output quality validation", () => {
   });
 
   test("default markdown output skips AI summary", async () => {
-    const { stdout, exitCode } = await collect(run(["https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run([docs.article]));
     expect(exitCode).toBe(0);
     expect(stdout).not.toContain("## Summary");
     expect(stdout).toContain("## Content");
   });
 
   test("default JSON output contains source content without a summary", async () => {
-    const { stdout, exitCode } = await collect(run(["--json", "https://paulgraham.com/superlinear.html"]));
+    const { stdout, exitCode } = await collect(run(["--json", docs.article]));
     expect(exitCode).toBe(0);
     const parsed = JSON.parse(stdout);
     expect(parsed).not.toHaveProperty("summary");
@@ -444,7 +468,7 @@ describe("CLI output quality validation", () => {
 
 describe("CLI stdout/stderr separation", () => {
   test("content goes to stdout and progress goes to stderr", async () => {
-    const { stdout, stderr, exitCode } = await collect(run(["https://paulgraham.com/superlinear.html"]));
+    const { stdout, stderr, exitCode } = await collect(run([docs.article]));
     expect(exitCode).toBe(0);
     expect(stdout).toContain("# ");
     expect(stdout).toContain("## Content");

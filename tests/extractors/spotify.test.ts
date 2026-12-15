@@ -5,9 +5,9 @@ import { parseSpotifyPage } from "../../src/extractors/media/spotify";
 import { detectUrlType, mediaPlatform } from "../../src/utils/url";
 import { createManagedTools } from "../fixtures/tools";
 
-const id = "45m6z2GQIIvert8LxSXcjt";
+const id = "ExampleEpisode00000001";
 const source = `https://open.spotify.com/episode/${id}`;
-const trackId = "3U5JVgI2x4rDyHGObzJfNf";
+const trackId = "ExampleTrack0000000001";
 const track = `https://open.spotify.com/track/${trackId}`;
 const original = "https://publisher.example/full.mp3";
 const preview = "https://p.scdn.co/mp3-preview/sample";

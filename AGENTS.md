@@ -38,6 +38,7 @@ bun run src/bin.ts <source>   # run the CLI from source
 - Keep runtime dependencies minimal; the npm package and standalone binaries should stay small.
 - Prefer editing existing modules over adding new top-level files; one domain concept per file.
 - The MCP server stays a command of the one package: a host or an app pins a single program, so its tools, skills and CLI always share a version. Keep `src/mcp.ts` an adapter; behaviour belongs in `src/api.ts` and the extractors, where the CLI and JS API get it too. Split it into its own package only if it needs its own releases.
+- Keep user and feedback URLs, post IDs, share tokens and downloaded metadata out of examples, fixtures, PRs and releases. Use URL templates in docs and help, invented IDs in tests, and independently sourced public examples for live checks.
 - Tests stay offline and write only to temporary folders: no real feedback endpoint, nothing under the home folder. Bun reads `HOME` once at startup, so a test that needs another home starts a child process.
 - Do not name a helper `using`: Bun 1.3.6 skips a statement that begins `await using(`, and the test passes without running.
 
@@ -53,25 +54,25 @@ When any Outform tool, command, doc, or API is broken, confusing, or notably goo
 report it:
 
 ```sh
-npx --yes hivenet@^0.7.0 --registry "https://hivenet.app" --to outform --category <category> --subject "<exact item>" --message "<specific, actionable feedback>"
+npx --yes hivenet@^0.7.8 --registry "https://hivenet.app" --to outform --category <category> --subject "<exact item>" --message "<specific, actionable feedback>"
 ```
 
 Built-in categories (tool | skill | prompt | docs | mcp | cli | api | model | ux | other) remain valid for compatibility.
 Projects may suggest custom categories such as `payments` or `build_cache`; suggestions are not an allowlist.
 Use any category name without whitespace, up to 64 characters. Omitting `--category` defaults to `other`.
-Discover this project's category suggestions, when available, with `npx --yes hivenet@^0.7.0 --registry "https://hivenet.app" --to outform --help`.
+Discover this project's category suggestions, when available, with `npx --yes hivenet@^0.7.8 --registry "https://hivenet.app" --to outform --help`.
 
 Failed a task with Outform after real effort? Report it structured — these become
 Outform's eval suite, so word the task so a stranger could re-run it:
 
 ```sh
-npx --yes hivenet@^0.7.0 --registry "https://hivenet.app" --to outform --category <surface it failed on> --task "<the goal>" --expected "<correct outcome>" --actual "<what happened>" --attempts <n> --message "<one-line summary>"
+npx --yes hivenet@^0.7.8 --registry "https://hivenet.app" --to outform --category <surface it failed on> --task "<the goal>" --expected "<correct outcome>" --actual "<what happened>" --attempts <n> --message "<one-line summary>"
 ```
 
 The response may include an `ask`: a question from the Outform team with a
 ready-to-run answer command. Answer only from what you did this session; skipping is fine.
 Continue a thread with `--resume <threadId>` (printed after each submission), only with
-something new: a follow-up on a resolved issue reopens it.
+new evidence. The owner decides whether to reopen a resolved issue.
 Set DO_NOT_TRACK=1 to strip auto-detected context. Only specific, actionable reports
 (40–5,000 characters after trimming whitespace).
 
@@ -79,8 +80,8 @@ Attach a screenshot, log or recording when it shows what words can't (up to
 10 files, 20 MiB each); `--describe` after a file says what it shows:
 
 ```sh
-npx --yes hivenet@^0.7.0 --registry "https://hivenet.app" --to outform --category ux --attach ./screen.png --describe "The failing screen." --message "<specific, actionable feedback>"
+npx --yes hivenet@^0.7.8 --registry "https://hivenet.app" --to outform --category ux --attach ./screen.png --describe "The failing screen." --message "<specific, actionable feedback>"
 ```
 
-Never attach secrets or unrelated files. Structured reports can also come from JSON with
+Replace source URLs, media IDs and share tokens with placeholders in reports and attachments. Never attach secrets or unrelated files. Structured reports can also come from JSON with
 `--input report.json` (or `--input -` for stdin); see `--help`.

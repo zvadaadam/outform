@@ -37,7 +37,7 @@ export async function resolveTikTok(url: string, signal?: AbortSignal, publicOnl
       slides = parseTikTokSlides(html);
     } catch {
       throw mediaError(
-        "TikTok returned unreadable photo metadata. Retry later; if it persists, report the public post URL with outform feedback.",
+        "TikTok returned unreadable photo metadata. Retry later. If the problem persists, use outform feedback with the command and error, omitting the source URL.",
         url,
       );
     }
