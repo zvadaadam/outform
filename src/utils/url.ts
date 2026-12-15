@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 
 export type UrlType = "youtube" | "web" | "pdf" | "media";
 export type MediaPlatform =
+  | "arena"
   | "instagram"
   | "x"
   | "tiktok"
@@ -47,15 +48,23 @@ export function loginOnlyLink(input: string): string | null {
   return null;
 }
 
+/** Are.na uses /owner/channel for collections and /block/id for individual items. */
+export function arenaChannelPath(path: string): { owner: string; slug: string } | null {
+  const match = /^\/([\w-]+)\/([\w-]+)\/?$/.exec(path);
+  if (!match || /^(block|blog|developers|settings|search|support|about|help|explore|api)$/i.test(match[1]!))
+    return null;
+  return { owner: match[1]!, slug: match[2]! };
+}
+
 export function mediaPlatform(input: string): MediaPlatform | null {
   const parsed = webUrl(input);
   if (!parsed) return null;
   const { url, host, path } = parsed;
   const shared = shareLinkPlatform(input);
   if (shared) return shared;
+  if (host === "are.na" && (/^\/block\/[1-9]\d*\/?$/.test(path) || arenaChannelPath(path))) return "arena";
   if (host === "instagram.com" && /^\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/[\w-]+/.test(path)) return "instagram";
-  if (["x.com", "twitter.com"].includes(host) && /^\/(?:[\w]+\/status|i\/web\/status|i\/status)\/\d+/.test(path))
-    return "x";
+  if (["x.com", "twitter.com"].includes(host) && /^\/(?:\w+|i\/web)\/status\/\d+(?:\/|$)/.test(path)) return "x";
   if (
     (host === "tiktok.com" && /^\/@[^/]+\/(?:video|photo)\/\d+/.test(path)) ||
     // yt-dlp follows TikTok short links itself.

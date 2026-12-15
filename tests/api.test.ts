@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { extract } from "../src/api";
+import { pdf, serveDocuments } from "./fixtures/documents";
+
+const docs = serveDocuments();
 
 const NO_TOOLS_ENV = { PATH: "/tmp/outform-no-tools" };
 const NO_CAPABILITIES_ENV = {
@@ -26,28 +29,6 @@ async function collect(proc: ReturnType<typeof Bun.spawn>) {
   const stderr = await new Response(proc.stderr as ReadableStream).text();
   const exitCode = await proc.exited;
   return { stdout, stderr, exitCode };
-}
-
-/** The smallest one-page PDF with `text` on it, with a correct cross-reference table. */
-function pdf(text: string) {
-  const stream = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`;
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-  let body = "%PDF-1.4\n";
-  const offsets = objects.map((object, index) => {
-    const offset = body.length;
-    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
-    return offset;
-  });
-  const xref = body.length;
-  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  body += offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
-  return body + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 }
 
 describe("JS API", () => {
@@ -144,7 +125,7 @@ describe("JS API", () => {
     const script = `
       import { extract } from "./src/index.ts";
 
-      const result = await extract("https://paulgraham.com/superlinear.html");
+      const result = await extract("${docs.article}");
 
       console.log(JSON.stringify({
         type: result.type,
@@ -165,7 +146,7 @@ describe("JS API", () => {
     const parsed = JSON.parse(stdout);
     expect(parsed.type).toBe("web");
     expect(parsed.title.length).toBeGreaterThan(0);
-    expect(parsed.source).toBe("https://paulgraham.com/superlinear.html");
+    expect(parsed.source).toBe(docs.article);
     expect(parsed.issues).toEqual([]);
     expect(parsed.hasMarkdown).toBe(true);
     expect(parsed.hasText).toBe(true);
@@ -176,7 +157,7 @@ describe("JS API", () => {
     const script = `
       import { extract, createStderrLogger } from "./src/index.ts";
 
-      await extract("https://paulgraham.com/superlinear.html", {
+      await extract("${docs.article}", {
         logger: createStderrLogger(),
       });
     `;
@@ -190,7 +171,7 @@ describe("JS API", () => {
     const script = `
       import { inspect } from "./src/index.ts";
 
-      const result = await inspect("https://example.com");
+      const result = await inspect("${docs.article}");
       console.log(JSON.stringify({
         ready: result.ready,
         requested: result.capabilities.aiChapters.requested,
@@ -262,11 +243,11 @@ describe("JS API", () => {
     const script = `
       import { extract, render } from "./src/index.ts";
 
-      const result = await extract("https://paulgraham.com/superlinear.html");
+      const result = await extract("${docs.article}");
 
       console.log(JSON.stringify({
         mdHasContent: render(result, "md").includes("## Content"),
-        txtHasSource: render(result, "txt").includes("Source: https://paulgraham.com/superlinear.html"),
+        txtHasSource: render(result, "txt").includes("Source: ${docs.article}"),
         jsonType: JSON.parse(render(result, "json")).type,
       }));
     `;

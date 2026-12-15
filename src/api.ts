@@ -2,7 +2,7 @@ import type { MediaSaveOptions } from "./extractors/media/metadata";
 import { extractPdf } from "./extractors/pdf";
 import { extractWeb } from "./extractors/web";
 import { extractYouTube } from "./extractors/youtube";
-import { extractMedia, downloadMedia, convertAudioFile, mediaDependencies, type MediaResult } from "./extractors/media";
+import { extractMedia, downloadMedia, convertAudioFile, inspectMediaTools, type MediaResult } from "./extractors/media";
 import {
   buildPdfJson,
   buildYouTubeJson,
@@ -23,8 +23,8 @@ import {
 } from "./output/formatter";
 import { detectProvider } from "./ai/provider";
 import { generateChapters } from "./ai/chapters";
-import { detectUrlType, mediaPlatform, isValidSource, isValidUrl, type UrlType } from "./utils/url";
-import { hasCommand, installHintsFor, probeExtraction, type ExtractionReport } from "./utils/deps";
+import { detectUrlType, isValidSource, isValidUrl, type UrlType } from "./utils/url";
+import { installHintsFor, probeExtraction, type ExtractionReport } from "./utils/deps";
 import {
   OutformError,
   invalidOptionsIssue,
@@ -249,22 +249,8 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
   const chaptersRequested = options.chapters ?? false;
   const provider = options.provider ?? "auto";
   if (urlType === "media") {
-    const requirements = mediaDependencies(mediaPlatform(url));
-    const missing: string[] = [];
-    for (const dependency of requirements) if (!(await hasCommand(dependency))) missing.push(dependency);
-    const available = missing.length === 0;
-    const issues: OutformIssue[] = [];
-    for (const dependency of missing)
-      issues.push(
-        missingDependencyIssue({
-          capability: "media",
-          dependency,
-          setupTarget: "youtube",
-          installHints: ["outform install"],
-          url,
-          urlType,
-        }),
-      );
+    const issues = await inspectMediaTools(url);
+    const missing = issues[0];
     if (chaptersRequested) issues.push(invalidOptionsIssue("Chapter generation is supported for YouTube videos only."));
     if (options.provider && options.provider !== "none" && !chaptersRequested)
       issues.push(invalidOptionsIssue("Use provider together with chapters: true."));
@@ -278,9 +264,9 @@ export async function inspect(url: string, options: InspectOptions = {}): Promis
       issues,
       capabilities: {
         extraction: {
-          available,
+          available: !missing,
           capability: "media",
-          ...(!available ? { dependency: missing[0], setupCommand: "outform install youtube" } : {}),
+          ...(missing ? { dependency: missing.dependency, setupCommand: missing.setupCommand } : {}),
         },
         aiChapters: { requested: chaptersRequested, available: false, capability: "aiChapters", providers: [] },
       },

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { parseFeedbackArgs, runFeedbackCommand, submitFeedback } from "../src/feedback";
+import { feedbackReceipt, parseFeedbackArgs, runFeedbackCommand, submitFeedback } from "../src/feedback";
 
 const message = "outform install failed on Ubuntu 24.04 after downloading the model; stderr says permission denied.";
 const thread = "0123456789abcdef0123456789abcdef";
@@ -94,6 +94,7 @@ describe("Hivenet integration", () => {
     let submitted: any;
     const reply = {
       id: "evt_test",
+      processing_status: "linked",
       thread,
       guidance: "Retry with a writable tools directory.",
       ask: { id: "q_test", prompt: "Did retrying work?", command: "example follow-up command" },
@@ -131,6 +132,23 @@ describe("Hivenet integration", () => {
     });
     await runFeedbackCommand(["--message", message, "--json"], async () => result);
     expect(JSON.parse(stdout)).toEqual({ delivered: true, ...reply });
+  });
+
+  test.each([
+    ["queued", "queued for processing"],
+    ["processing", "processing the report"],
+    ["linked", "linked the report to an issue"],
+    ["rejected", "rejected the report"],
+    ["failed", "could not process the report"],
+  ] as const)("distinguishes receipt from server-side routing (%s)", (status, detail) => {
+    const receipt = feedbackReceipt({ id: "evt_test", thread, processing_status: status });
+    expect(receipt).toContain(thread);
+    expect(receipt).toContain(detail);
+    expect(receipt).not.toContain("outbox");
+  });
+
+  test("older Hivenet receipts confirm delivery without claiming an issue was created", () => {
+    expect(feedbackReceipt({ id: "evt_test", thread })).toBe(`Hivenet received feedback on thread ${thread}.`);
   });
 
   test("undelivered feedback reports failure instead of silent success", async () => {

@@ -78,7 +78,8 @@ Options:
   --lang <code>            Caption language for YouTube (default: en)
   --provider <name>        Chapter provider for --chapters (claude|codex|none)
   --format <format>        Extraction: md|txt|json; download: mp4|mp3|original
-  --resolution <height>    Largest video to download, by its shorter side (default 1080)
+  --resolution <height>    Preferred maximum on the shorter side (default 1080)
+  --max-items <count>      Refuse a download with more media items than this
   --check                  Alias for human-readable doctor output
   --version                Show version
   --help                   Show this help
@@ -87,19 +88,22 @@ Commands:
   doctor                   Show dependency and capability status
   install                  Prepare extraction tools and model (no target needed)
   install all              Also install both AI CLIs (optional)
-  feedback                 Send feedback or a failed-task report; see feedback --help
+  feedback                 Report feedback or a failed task without source URLs. See feedback --help
   download                 Save MP4 videos, MP3 audio and original images; see download --help
   audio                    Convert a local audio/video file to MP3 without downloading
   mcp                      Serve outform's tools to an agent host over MCP; see mcp --help
 
 Media downloads:
   Instagram, X/Twitter, TikTok, Pinterest, Facebook, Reddit, Vimeo, and YouTube post/video URLs.
+  X/Twitter photo carousels keep slide order, including videos on mixed posts.
+  Public Are.na blocks can provide saved images, animated GIFs, and audio or video attachments.
+  Are.na channel URLs save original files in channel order with a deduplicated media list.
   Share links (instagram.com/share/..., reddit.com/r/<name>/s/...) are followed to the post.
   Spotify episodes can provide public podcast audio. Use --preview for a track's public clip.
   Saves media and metadata.json under ./outform-downloads, or --output <directory>.
   MP4/MP3 exports require ffmpeg/ffprobe; run outform install ffmpeg. Ctrl-C removes temporary files.
   To use your own FFmpeg, set OUTFORM_FFMPEG and OUTFORM_FFPROBE to absolute paths; install then downloads none.
-  Use --format original to preserve source formats, including tool-free Spotify originals.
+  Use --format original to preserve source formats. Are.na and Spotify originals need no setup.
   Each post gets its own folder. Restricted, removed, or rate-limited posts may be unavailable.
 
 ${MCP_HELP}
@@ -117,14 +121,14 @@ Compatibility:
   --raw                    Alias for default source-only output
   --stdout                 Alias for default stdout output
 
-Examples:
-  outform 'https://www.youtube.com/watch?v=3mFNpeJQjmw&t=1315s'
+Examples (replace the values in angle brackets):
+  outform 'https://www.youtube.com/watch?v=<video-id>'
   outform --json 'https://example.com/article'
-  outform --chapters 'https://www.youtube.com/watch?v=3mFNpeJQjmw'
+  outform --chapters 'https://www.youtube.com/watch?v=<video-id>'
   outform ./report.pdf
   outform ./notes.md
-  outform download 'https://www.instagram.com/reel/DfAZMAjseOQ/'
-  outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --audio
+  outform download 'https://www.instagram.com/reel/<shortcode>/'
+  outform download 'https://www.youtube.com/watch?v=<video-id>' --audio
   outform audio ./video.mp4
   outform doctor --json
   outform install
@@ -137,10 +141,12 @@ outform download <url> [options]
 
 Save public media and metadata.json in a new folder under ./outform-downloads.
 By default, save MP4 videos, MP3 audio and original images.
+Are.na channels keep original formats and include a block index in metadata.json.
 
   --audio               Save audio only as MP3; skip photos
   --preview             Save a Spotify track's public clip in its original format by default
-  --resolution <height> Largest video to fetch, by its shorter side (default 1080)
+  --resolution <height> Preferred maximum on the shorter side (default 1080)
+  --max-items <count>   Stop before saving files if the download exceeds this many items
   --output <dir>        Parent directory for saved files
   --json                Print the download report as JSON
   --text                Print the download report as plain text
@@ -153,22 +159,27 @@ Advanced formats:
 
 Videos are fetched up to 1080p by default. The limit applies to the shorter side,
 so 1080x1920 portrait video keeps its full size. Use --resolution 2160 or 720 to change it.
+If every version is larger, Outform chooses the smallest available version.
 
 Compatible MP4/MP3 files are preserved. Other media is repackaged or converted;
 encoding can take time and slightly change quality. Original mode avoids encoding.
 Silent videos remain silent. Audio-only export requires an audio track.
 Use outform install youtube ffmpeg to prepare downloads without Whisper.
 Set OUTFORM_FFMPEG and OUTFORM_FFPROBE (absolute paths, both or neither) to use your own FFmpeg.
-Spotify previews, Spotify original-format downloads and image-only posts need no setup.
+X photo posts, Are.na images and Spotify previews need no setup.
+Use --format original to save Are.na attachments and Spotify episodes without setup.
 Restricted, removed or rate-limited posts may be unavailable.
 Ctrl-C cancels work and removes temporary files; completed files remain.
 
-Examples:
-  outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
-  outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --audio --json
-  outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --format original
-  outform download 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --resolution 2160
-  outform download 'https://open.spotify.com/track/3U5JVgI2x4rDyHGObzJfNf' --preview
+Examples (replace the values in angle brackets):
+  outform download 'https://www.youtube.com/watch?v=<video-id>'
+  outform download 'https://www.youtube.com/watch?v=<video-id>' --audio --json
+  outform download 'https://www.youtube.com/watch?v=<video-id>' --format original
+  outform download 'https://www.youtube.com/watch?v=<video-id>' --resolution 2160
+  outform download 'https://www.are.na/block/<block-id>'
+  outform download 'https://www.are.na/<owner>/<channel>' --max-items 50
+  outform download 'https://x.com/<account>/status/<post-id>'
+  outform download 'https://open.spotify.com/track/<track-id>' --preview
 `.trim();
 
 const AUDIO_HELP = `
@@ -238,12 +249,11 @@ function resolveMediaFormat(values: Record<string, unknown>, converting: boolean
   return format ?? (values.audio || converting ? "mp3" : undefined);
 }
 
-function resolveResolution(values: Record<string, unknown>): number | undefined {
-  const resolution = values.resolution as string | undefined;
-  if (resolution === undefined) return undefined;
-  if (!/^\d+$/.test(resolution) || !Number.isSafeInteger(Number(resolution)) || Number(resolution) === 0)
-    throw new Error(`Invalid --resolution: ${resolution}. Use a height in pixels, such as 720 or 2160.`);
-  return Number(resolution);
+function positiveOption(value: string | undefined, flag: string, hint: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) === 0)
+    throw new Error(`Invalid --${flag}: ${value}. ${hint}`);
+  return Number(value);
 }
 
 function resolveChapters(values: Record<string, unknown>): boolean {
@@ -373,6 +383,7 @@ export async function run(args: string[]): Promise<void> {
         output: { type: "string" },
         format: { type: "string" },
         resolution: { type: "string" },
+        "max-items": { type: "string" },
         lang: { type: "string", default: "en" },
         provider: { type: "string" },
         run: { type: "boolean", default: false },
@@ -440,8 +451,9 @@ export async function run(args: string[]): Promise<void> {
     );
     return;
   }
-  if (values.resolution !== undefined && !downloading) {
-    cliError(new Error("Use --resolution with outform download."), values.json);
+  if (!downloading && (values.resolution !== undefined || values["max-items"] !== undefined)) {
+    const option = values.resolution !== undefined ? "--resolution" : "--max-items";
+    cliError(new Error(`Use ${option} with outform download.`), values.json);
     return;
   }
   if ((downloading || converting) && (values.chapters || values.provider || values.raw || positionals.length > 2)) {
@@ -472,11 +484,13 @@ export async function run(args: string[]): Promise<void> {
   let provider: ExtractProvider | undefined;
   let mediaFormat: DownloadOptions["format"];
   let resolution: number | undefined;
+  let maxItems: number | undefined;
 
   try {
     format = resolveFormat(values, downloading || converting);
     if (downloading || converting) mediaFormat = resolveMediaFormat(values, converting);
-    resolution = resolveResolution(values);
+    resolution = positiveOption(values.resolution, "resolution", "Use a height in pixels, such as 720 or 2160.");
+    maxItems = positiveOption(values["max-items"], "max-items", "Use a positive number of items, such as 50.");
     chaptersRequested = resolveChapters(values);
     provider = resolveProvider(values, chaptersRequested);
   } catch (error) {
@@ -512,7 +526,7 @@ export async function run(args: string[]): Promise<void> {
       const saveOptions = { directory: options.output, logger: createStderrLogger(), signal: controller.signal };
       const result = converting
         ? await convertAudio(url, saveOptions)
-        : await download(url, { ...saveOptions, format: mediaFormat, resolution, preview: values.preview });
+        : await download(url, { ...saveOptions, format: mediaFormat, resolution, maxItems, preview: values.preview });
       await emitOutput(render(result, options.format));
       if (result.issues.length) {
         const saved = result.json.media.filter((asset) => asset.file).length;

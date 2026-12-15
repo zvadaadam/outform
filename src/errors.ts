@@ -156,6 +156,11 @@ export function setupFailedIssue(input: {
   };
 }
 
+/** These failures apply to the entire download, including alternate URLs and subsequent items. */
+export function stopsDownload(error: OutformError): boolean {
+  return ["RATE_LIMITED", "LIMIT_EXCEEDED", "DOWNLOAD_TIMEOUT", "DOWNLOAD_CANCELLED"].includes(error.code);
+}
+
 export function mediaError(
   message: string,
   url: string,
@@ -231,7 +236,7 @@ export function mediaSourceFailure(stderr: string, url: string): OutformError {
       url,
     );
   return mediaError(
-    "Outform could not read this site's media. The site may have changed or blocked the request; the exact reason is unknown. Retry later. If it persists, report the public post URL with outform feedback.",
+    "Outform could not read this site's media. The site may have changed or blocked the request; the exact reason is unknown. Retry later. If it persists, use outform feedback with the command and error, omitting the source URL.",
     url,
   );
 }

@@ -10,7 +10,7 @@ import {
   type Chapter,
   type TranscriptSegment,
 } from "../utils/vtt";
-import { missingDependencyIssue, OutformError, type OutformIssue } from "../errors";
+import { mediaSourceFailure, missingDependencyIssue, OutformError, type OutformIssue } from "../errors";
 import { spawn, waitForResult, toolPath } from "../utils/process";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
@@ -67,7 +67,7 @@ export async function extractYouTube(
 
   await ensureYtDlp(url);
 
-  let s = spin("Fetching video metadata...", logger);
+  const s = spin("Fetching video metadata...", logger);
   let metadata: Record<string, unknown>;
   try {
     metadata = await fetchMetadata(url, signal);
@@ -77,40 +77,28 @@ export async function extractYouTube(
   }
   s.stop("Metadata fetched");
 
-  s = spin("Downloading captions...", logger);
-  let segments: Awaited<ReturnType<typeof fetchCaptions>>;
-  try {
-    segments = await fetchCaptions(url, videoId, lang, signal);
-  } catch (error) {
-    s.stop("Caption download failed");
-    throw error;
-  }
-  let transcriptSource: YouTubeResult["transcriptSource"] = segments?.length ? "captions" : null;
+  let segments: TranscriptSegment[] | null = null;
+  let transcriptSource: YouTubeResult["transcriptSource"] = null;
   const issues: OutformIssue[] = [];
-  s.stop(segments?.length ? "Captions downloaded" : "No captions found");
-  signal?.throwIfAborted();
-
-  if (!segments?.length) {
-    logProgress("Attempting audio transcription fallback...", logger);
-    try {
-      segments = await whisperFallback(url, videoId, logger, signal);
-      if (segments?.length) transcriptSource = "whisper";
-    } catch (error) {
-      logError(`Transcription failed: ${error instanceof Error ? error.message : String(error)}`, logger);
-    }
+  try {
+    segments = await fetchCaptions(url, videoId, lang, logger, signal);
     signal?.throwIfAborted();
-  }
-  if (!segments?.length) {
-    const issue: OutformIssue = {
-      code: "TRANSCRIPT_UNAVAILABLE",
-      capability: "transcription",
-      url,
-      urlType: "youtube",
-      message: `No transcript is available in language "${lang}". Metadata and source chapters are still included.`,
-      setupCommand: "outform install whisper",
-    };
+    if (segments?.length) {
+      transcriptSource = "captions";
+    } else {
+      logProgress("Attempting audio transcription fallback...", logger);
+      segments = await whisperFallback(url, videoId, logger, signal);
+      signal?.throwIfAborted();
+      if (!segments?.length) {
+        throw transcriptFailure(url, `No transcript is available in language "${lang}".`);
+      }
+      transcriptSource = "whisper";
+    }
+  } catch (error) {
+    signal?.throwIfAborted();
+    const { issue } = error instanceof OutformError ? error : transcriptFailure(url, "Transcription failed.");
     issues.push(issue);
-    logError(`${issue.message} Run outform install whisper to prepare transcription.`, logger);
+    logError(issue.message, logger);
   }
 
   const chapters = parseChapters(metadata);
@@ -229,13 +217,37 @@ async function fetchMetadata(url: string, signal?: AbortSignal): Promise<Record<
   }
 }
 
+function transcriptFailure(url: string, message: string, setupCommand?: string): OutformError {
+  return new OutformError({
+    code: "TRANSCRIPT_UNAVAILABLE",
+    capability: "transcription",
+    url,
+    urlType: "youtube",
+    message: setupCommand ? `${message} Run ${setupCommand}.` : message,
+    ...(setupCommand && { setupCommand }),
+  });
+}
+
+function downloadFailure(url: string, step: string, stderr: string): OutformError {
+  const { issue } = mediaSourceFailure(stderr, url);
+  if (issue.code === "MEDIA_UNAVAILABLE") return transcriptFailure(url, `${step} failed. Retry later.`);
+  return new OutformError({
+    ...issue,
+    capability: "transcription",
+    urlType: "youtube",
+    message: `${step} failed. ${issue.message}`,
+  });
+}
+
 async function fetchCaptions(
   url: string,
   videoId: string,
   lang: string,
+  logger?: ExtractLogger,
   signal?: AbortSignal,
 ): Promise<TranscriptSegment[] | null> {
   const workDir = await mkdtemp(join(tmpdir(), `outform-yt-${videoId}-`));
+  const s = spin("Downloading captions...", logger);
 
   try {
     const proc = spawn(
@@ -255,17 +267,20 @@ async function fetchCaptions(
       { stdout: "pipe", stderr: "pipe", signal },
     );
 
-    await waitForResult(proc);
+    const { exitCode, stderr } = await waitForResult(proc);
     signal?.throwIfAborted();
+    // Only a successful check with no captions should start a second download.
+    if (exitCode !== 0) throw downloadFailure(url, "Caption download", stderr);
 
     const files = await readdir(workDir);
     const vttFile = files.find((file) => file.endsWith(".vtt"));
 
-    if (!vttFile) return null;
-
-    const vttContent = await readFile(join(workDir, vttFile), "utf-8");
-    const segments = parseTranscriptSegments(vttContent);
+    const segments = vttFile ? parseTranscriptSegments(await readFile(join(workDir, vttFile), "utf-8")) : [];
+    s.stop(segments.length ? "Captions downloaded" : "No captions found");
     return segments.length ? segments : null;
+  } catch (error) {
+    s.stop("Caption download failed");
+    throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -279,23 +294,20 @@ async function whisperFallback(
 ): Promise<TranscriptSegment[] | null> {
   const whisperCommand = "whisper-cli";
   if (!(await hasCommand(whisperCommand))) {
-    logError("whisper.cpp not found — cannot transcribe audio. Run `outform install whisper`.", logger);
-    return null;
+    throw transcriptFailure(url, "No captions found and whisper.cpp is missing.", "outform install whisper");
   }
 
   if (!(await hasCommand("ffmpeg")) || !(await hasCommand("ffprobe"))) {
-    logError("ffmpeg and ffprobe are required for audio transcription. Run `outform install ffmpeg`.", logger);
-    return null;
+    throw transcriptFailure(url, "Transcription requires ffmpeg and ffprobe.", "outform install ffmpeg");
   }
 
   const model = await findWhisperModel();
   if (!model) {
-    logError(
-      "No whisper model found. Run `outform install whisper` to download the base.en model,\n" +
-        "or set WHISPER_MODEL=/path/to/ggml-base.en.bin",
-      logger,
+    throw transcriptFailure(
+      url,
+      "No Whisper model found. Set WHISPER_MODEL or install the default model.",
+      "outform install whisper",
     );
-    return null;
   }
 
   const workDir = await mkdtemp(join(tmpdir(), `outform-whisper-${videoId}-`));
@@ -341,8 +353,7 @@ async function downloadAudio(
   }
   if (exitCode !== 0) {
     s.stop("Audio download failed");
-    logError(`Failed to download audio: ${stderr.trim() || "unknown error"}`, logger);
-    return null;
+    throw downloadFailure(url, "Audio download", stderr);
   }
   s.stop("Audio downloaded");
 

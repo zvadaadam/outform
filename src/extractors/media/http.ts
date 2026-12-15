@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { publicFetch } from "../../utils/public-fetch";
-import type { MediaSaveOptions } from "./metadata";
+import type { MediaAsset, MediaSaveOptions } from "./metadata";
 import { mediaError, mediaSourceFailure } from "../../errors";
 import { loginOnlyLink, mediaPlatform, shareLinkPlatform } from "../../utils/url";
 
@@ -84,9 +84,45 @@ export async function resolveShareLink(link: string, signal?: AbortSignal): Prom
   return bare();
 }
 
+const extensions: Record<MediaAsset["kind"], Record<string, string>> = {
+  image: {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/avif": "avif",
+  },
+  audio: {
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/ogg": "ogg",
+    "audio/flac": "flac",
+    "audio/wav": "wav",
+  },
+  video: {
+    "video/mp4": "mp4",
+    "video/quicktime": "mov",
+    "video/webm": "webm",
+    "video/x-matroska": "mkv",
+    "video/mpeg": "mpeg",
+    "video/x-msvideo": "avi",
+    "video/ogg": "ogv",
+  },
+};
+
+export function httpMediaType(contentType: string | null): { kind: MediaAsset["kind"]; extension: string } | null {
+  const mime = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const kind = mime.split("/")[0];
+  if (kind !== "image" && kind !== "audio" && kind !== "video") return null;
+  const extension = extensions[kind][mime];
+  return extension ? { kind, extension } : null;
+}
+
 export async function downloadHttpMedia(
   url: string,
-  kind: "image" | "audio",
+  kind: MediaAsset["kind"],
   directory: string,
   referer: string,
   options: MediaSaveOptions,
@@ -99,37 +135,23 @@ export async function downloadHttpMedia(
       ...(options.signal ? [options.signal] : []),
     ]),
   });
-  const mime = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
-  const extensions: Record<string, string> =
-    kind === "image"
-      ? {
-          "image/jpeg": "jpg",
-          "image/png": "png",
-          "image/webp": "webp",
-          "image/gif": "gif",
-          "image/avif": "avif",
-        }
-      : {
-          "audio/mpeg": "mp3",
-          "audio/mp3": "mp3",
-          "audio/mp4": "m4a",
-          "audio/aac": "aac",
-          "audio/ogg": "ogg",
-          "audio/flac": "flac",
-          "audio/wav": "wav",
-        };
-  const extension = extensions[mime];
-  if (!response.ok || !response.body || !extension) {
+  const mime = response.headers.get("content-type");
+  const media = httpMediaType(mime);
+  if (!response.ok || !response.body || media?.kind !== kind) {
     await response.body?.cancel();
     if (!response.ok) throw mediaSourceFailure(`HTTP ${response.status}`, referer);
     throw new Error(
       `The site returned ${mime || "an unknown content type"} instead of ${kind}. It may be an access-check page. Retry the original post URL later.`,
     );
   }
-  const file = join(directory, `media.${extension}`);
+  const file = join(directory, `media.${media.extension}`);
   let received = 0;
   const length = Number(response.headers.get("content-length"));
   const maxBytes = Math.min(kind === "image" ? 50 * 1024 * 1024 : Infinity, options.maxBytes ?? Infinity);
+  if (length > maxBytes) {
+    await response.body.cancel();
+    throw mediaError(`Media exceeds the ${maxBytes}-byte limit.`, referer, "LIMIT_EXCEEDED");
+  }
   const limit = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       received += chunk.length;

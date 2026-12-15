@@ -46,8 +46,17 @@ case "$mode" in
   captions)
     if [ -n "$OUTFORM_TEST_CAPTIONS" ]; then
       /bin/cp "$OUTFORM_TEST_CAPTIONS" "$(/usr/bin/dirname "$output")/captions.en.vtt"
+    fi
+    if [ -n "$OUTFORM_TEST_CAPTION_ERROR" ]; then
+      echo "$OUTFORM_TEST_CAPTION_ERROR" >&2
+      exit 1
     fi ;;
-  audio) printf 'fake wav' > "$(/usr/bin/dirname "$output")/audio.wav" ;;
+  audio)
+    if [ -n "$OUTFORM_TEST_AUDIO_ERROR" ]; then
+      echo "$OUTFORM_TEST_AUDIO_ERROR" >&2
+      exit 1
+    fi
+    printf 'fake wav' > "$(/usr/bin/dirname "$output")/audio.wav" ;;
 esac
 `;
 
@@ -127,6 +136,8 @@ async function fixture(
       OPENAI_API_KEY: "",
       OUTFORM_TEST_METADATA: metadataPath,
       OUTFORM_TEST_CAPTIONS: options.captions === false ? "" : captionsPath,
+      OUTFORM_TEST_CAPTION_ERROR: "",
+      OUTFORM_TEST_AUDIO_ERROR: "",
       OUTFORM_TEST_WHISPER_JSON: whisperPath,
       OUTFORM_TEST_CALLS: join(tools.root, "calls.log"),
       OUTFORM_TEST_WHISPER_CALLS: join(tools.root, "whisper-calls.log"),
@@ -290,6 +301,49 @@ describe("YouTube extraction with owned tool fixtures", () => {
     ]);
     expect(result.markdown).toContain("Transcript unavailable.");
     expect(result.issues).toEqual(data.issues);
+  });
+
+  test.each([
+    { error: "ERROR: Unable to download subtitles: HTTP Error 429: Too Many Requests", code: "RATE_LIMITED" },
+    { error: "HTTP Error 403: Forbidden", code: "MEDIA_RESTRICTED" },
+    { error: "subtitle download failed", code: "TRANSCRIPT_UNAVAILABLE" },
+  ])(
+    "a failed caption request preserves metadata and reports $code without fetching audio",
+    async ({ error, code }) => {
+      const tools = await fixture({ captions: false, whisper: true });
+      tools.env.OUTFORM_TEST_CAPTION_ERROR = error;
+      const { data, stderr } = await run(tools, false, true);
+      expect(data.title).toBe(metadata.title);
+      expect(data.chaptersSource).toBe("source");
+      expect(data.chapters).toHaveLength(2);
+      expect(data.transcript).toBe("");
+      expect(data.transcriptSource).toBeNull();
+      expect(data.issues).toEqual([
+        expect.objectContaining({ code, capability: "transcription", url: source, urlType: "youtube" }),
+      ]);
+      expect(data.issues[0].setupCommand).toBeUndefined();
+      expect(stderr).not.toContain("install whisper");
+      expect(await readFile(tools.env.OUTFORM_TEST_CALLS, "utf8")).not.toContain("--extract-audio");
+      expect(await whisperStarts(tools)).toEqual([]);
+    },
+  );
+
+  test("a failed caption request cannot supply a partial VTT", async () => {
+    const tools = await fixture();
+    tools.env.OUTFORM_TEST_CAPTION_ERROR = "HTTP Error 429";
+    const { data } = await run(tools);
+    expect(data.transcriptSegments).toEqual([]);
+    expect(data.issues[0].code).toBe("RATE_LIMITED");
+  });
+
+  test("a rate limit during the audio fallback does not suggest reinstalling Whisper", async () => {
+    const tools = await fixture({ captions: false, whisper: true });
+    tools.env.OUTFORM_TEST_AUDIO_ERROR = "HTTP Error 429";
+    const { data } = await run(tools);
+    expect(data.issues).toEqual([expect.objectContaining({ code: "RATE_LIMITED", capability: "transcription" })]);
+    expect(data.issues[0].setupCommand).toBeUndefined();
+    // A missing caption track warrants a tool check, but no transcription ran.
+    expect((await whisperStarts(tools)).every((args) => args === "--help")).toBe(true);
   });
 
   test("Whisper JSON fallback supplies timing and provenance after missing captions", async () => {

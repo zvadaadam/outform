@@ -77,7 +77,7 @@ export async function resolvePinterest(url: string, signal?: AbortSignal, public
       payload = JSON.parse(body);
     } catch {
       throw mediaError(
-        "Pinterest returned unreadable gallery metadata. Retry later; if it persists, report the public post URL with outform feedback.",
+        "Pinterest returned unreadable gallery metadata. Retry later. If the problem persists, use outform feedback with the command and error, omitting the source URL.",
         url,
       );
     }
